@@ -116,6 +116,7 @@ pub enum ClickHouseTypeError {
 
 /// Represents a token in the ClickHouse type syntax
 #[derive(Logos, Debug, Clone, PartialEq)]
+#[logos(skip r"[ \t\r\n\f]+")]
 enum Token {
     /// Identifier (type name, function name, etc.)
     #[regex(r"[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
@@ -205,8 +206,6 @@ enum Token {
     #[token("=")]
     Equals,
 
-    /// Whitespace is skipped
-    #[regex(r"[ \t\r\n\f]+", logos::skip)]
     /// Error token (for unrecognized input)
     #[regex(".", logos::skip, priority = 0)]
     Error,
