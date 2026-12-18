@@ -936,4 +936,53 @@ describe("openProject", function () {
     expect(message.match(/TS5023/g)).to.have.length(1);
     expect(message).to.contain("Unknown compiler option 'notARealOption'");
   });
+
+  it("fails with a GeneratorError naming the path when there is no tsconfig.json", function () {
+    let error: unknown;
+    try {
+      withTempProject(
+        { "model.ts": "export interface TestModel { id: string }" },
+        () => undefined,
+      );
+    } catch (e) {
+      error = e;
+    }
+    expect(error).to.be.instanceOf(GeneratorError);
+    const { message, location } = error as GeneratorError;
+    expect(location).to.equal(undefined);
+    const dir = message.match(/^No tsconfig\.json in (.*?)\. /)?.[1];
+    expect(dir, message).to.match(/tch-generator-/);
+    expect(message).to.include(
+      "typed-clickhouse reads the tsconfig.json of the project directory",
+    );
+    expect(message).not.to.include("api: client error");
+  });
+
+  it("fails with a GeneratorError on a tsconfig.json that includes no files", function () {
+    // A solution-style tsconfig: no files of its own, only references to
+    // the configs that have them. The generator reads that one file, so it
+    // would find no tables and write an empty `models`.
+    const open = () =>
+      withTempProject(
+        {
+          "app/model.ts": "export interface TestModel { id: string }",
+          "tsconfig.app.json": JSON.stringify({
+            compilerOptions: { composite: true, strict: true },
+            include: ["app"],
+          }),
+          "tsconfig.json": JSON.stringify({
+            files: [],
+            references: [{ path: "./tsconfig.app.json" }],
+          }),
+        },
+        () => undefined,
+      );
+
+    expect(open)
+      .to.throw(GeneratorError)
+      .with.property("message")
+      .that.matches(/^The project's tsconfig\.json includes no files/)
+      .and.matches(/references/)
+      .and.matches(/"include"/);
+  });
 });

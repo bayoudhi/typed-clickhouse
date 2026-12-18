@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Node } from "typescript/ast";
 import {
@@ -28,13 +29,28 @@ export interface GeneratorProject {
  * Module resolution is overridden in memory with settings TypeScript 7.1
  * accepts (`bundler`), so a project still on `node`/`node10` resolution, which
  * 7.1 removed, opens and resolves the same imports. Any other configuration
- * error fails with a {@link GeneratorError} listing the compiler's diagnostics.
+ * error fails with a {@link GeneratorError} listing the compiler's diagnostics;
+ * so do a missing tsconfig.json, and one that includes no files (a
+ * solution-style config, whose `references` the generator does not follow).
  */
 export function openProject(projectRoot: string): GeneratorProject {
   const root = path.resolve(projectRoot);
+  const tsconfig = path.join(root, "tsconfig.json");
+  if (!fs.existsSync(tsconfig)) {
+    throw new GeneratorError(
+      `No tsconfig.json in ${root}. typed-clickhouse reads the tsconfig.json of the project directory, where tch.config.toml is and the command runs, and there is no option to name another. Add one that includes the files declaring your tables and views.`,
+      undefined,
+    );
+  }
   const api = new API({ cwd: root });
   try {
-    const parsed = api.parseConfigFile(path.join(root, "tsconfig.json"));
+    const parsed = api.parseConfigFile(tsconfig);
+    if (parsed.fileNames.length === 0 && parsed.errors.length === 0) {
+      throw new GeneratorError(
+        `The project's tsconfig.json includes no files, so there are no tables or views to read. A solution-style tsconfig.json (\`"files": []\` and \`references\`) is not followed: typed-clickhouse reads only the tsconfig.json of the project directory, and there is no option to name another. Make it include the files declaring your tables and views, with "include" or "files".`,
+        undefined,
+      );
+    }
     const program = api.createProgram(
       parsed.fileNames,
       {
