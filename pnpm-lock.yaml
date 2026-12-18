@@ -40,19 +40,26 @@ importers:
         version: 8.66.0(eslint@9.39.1(jiti@2.6.1))(typescript@5.9.3)
 
   apps/cli-npm:
+    dependencies:
+      typescript:
+        specifier: ^7.1.2
+        version: 7.1.2
     devDependencies:
       '@repo/ts-config':
         specifier: workspace:*
         version: link:../../packages/ts-config
+      '@typed-clickhouse/generator':
+        specifier: workspace:*
+        version: link:../../packages/generator
       '@types/node':
         specifier: ^20
         version: 20.12.13
       eslint:
         specifier: ^9.39.0
         version: 9.39.1(jiti@2.6.1)
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
+      tsup:
+        specifier: ^8.4.0
+        version: 8.5.0(@swc/core@1.15.0(@swc/helpers@0.5.17))(jiti@2.6.1)(postcss@8.5.6)(tsx@4.20.6)(typescript@7.1.2)(yaml@2.8.2)
 
   packages/core:
     dependencies:
@@ -3914,6 +3921,35 @@ snapshots:
       '@swc/core': 1.15.0(@swc/helpers@0.5.17)
       postcss: 8.5.6
       typescript: 5.9.3
+    transitivePeerDependencies:
+      - jiti
+      - supports-color
+      - tsx
+      - yaml
+
+  tsup@8.5.0(@swc/core@1.15.0(@swc/helpers@0.5.17))(jiti@2.6.1)(postcss@8.5.6)(tsx@4.20.6)(typescript@7.1.2)(yaml@2.8.2):
+    dependencies:
+      bundle-require: 5.1.0(esbuild@0.25.12)
+      cac: 6.7.14
+      chokidar: 4.0.3
+      consola: 3.4.2
+      debug: 4.4.3(supports-color@8.1.1)
+      esbuild: 0.25.12
+      fix-dts-default-cjs-exports: 1.0.1
+      joycon: 3.1.1
+      picocolors: 1.1.1
+      postcss-load-config: 6.0.1(jiti@2.6.1)(postcss@8.5.6)(tsx@4.20.6)(yaml@2.8.2)
+      resolve-from: 5.0.0
+      rollup: 4.52.5
+      source-map: 0.8.0-beta.0
+      sucrase: 3.35.0
+      tinyexec: 0.3.2
+      tinyglobby: 0.2.15
+      tree-kill: 1.2.2
+    optionalDependencies:
+      '@swc/core': 1.15.0(@swc/helpers@0.5.17)
+      postcss: 8.5.6
+      typescript: 7.1.2
     transitivePeerDependencies:
       - jiti
       - supports-color

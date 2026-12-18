@@ -11,8 +11,45 @@ test("is published under the @typed-clickhouse scope", () => {
   assert.equal(pkg.name, "@typed-clickhouse/cli");
 });
 
-test("exposes a single typed-clickhouse bin", () => {
-  assert.deepEqual(pkg.bin, { "typed-clickhouse": "dist/index.js" });
+test("exposes the typed-clickhouse bin and the generator's two", () => {
+  assert.deepEqual(pkg.bin, {
+    "typed-clickhouse": "dist/index.js",
+    "tch-generate": "dist/tch-generate.js",
+    "tch-build": "dist/tch-build.js",
+  });
+});
+
+test("depends on TypeScript 7.1 for the generator and the bundled compile", () => {
+  assert.equal(pkg.dependencies.typescript, "^7.1.2");
+  assert.equal(pkg.devDependencies.typescript, undefined);
+  assert.equal(pkg.engines.node, ">=20.16");
+});
+
+test("hands the binary the node and the two programs it runs", () => {
+  const src = readFileSync(join(import.meta.dirname, "index.ts"), "utf-8");
+  assert.ok(src.includes("TCH_NODE: process.execPath"));
+  assert.ok(
+    src.includes('TCH_GENERATE_BIN: path.join(__dirname, "tch-generate.js")'),
+  );
+  assert.ok(
+    src.includes('TCH_BUILD_BIN: path.join(__dirname, "tch-build.js")'),
+  );
+});
+
+test("bundles tch-generate and tch-build next to the wrapper", () => {
+  const config = readFileSync(
+    join(import.meta.dirname, "..", "tsup.config.ts"),
+    "utf-8",
+  );
+  assert.ok(config.includes('index: "src/index.ts"'));
+  assert.ok(config.includes('"tch-generate": '));
+  assert.ok(config.includes('"tch-build": '));
+  assert.ok(config.includes('external: ["typescript"]'));
+  assert.ok(
+    config.includes(
+      'noExternal: ["@typed-clickhouse/generator", "@typed-clickhouse/lib"]',
+    ),
+  );
 });
 
 // The platform packages are injected by release-cli.sh at publish time rather

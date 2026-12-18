@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "child_process";
+import path from "path";
 
 /**
  * Returns the executable path which is located inside `node_modules`
@@ -46,7 +47,18 @@ function run() {
   // so that we can wait until we have processResult when the rust process returns
   // instead of prematurely exiting
   process.on("SIGINT", () => {});
-  const processResult = spawnSync(getExePath(), args, { stdio: "inherit" });
+  // The binary runs the generator and the project build as node programs: it
+  // finds them, and the node that starts them, through these.
+  const env = {
+    ...process.env,
+    TCH_NODE: process.execPath,
+    TCH_GENERATE_BIN: path.join(__dirname, "tch-generate.js"),
+    TCH_BUILD_BIN: path.join(__dirname, "tch-build.js"),
+  };
+  const processResult = spawnSync(getExePath(), args, {
+    stdio: "inherit",
+    env,
+  });
   process.exit(processResult.status ?? 1);
 }
 

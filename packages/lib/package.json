@@ -38,6 +38,11 @@
       "import": "./dist/compiler-config.mjs",
       "require": "./dist/compiler-config.js"
     },
+    "./rewrite-import-extensions": {
+      "types": "./dist/rewrite-import-extensions.d.ts",
+      "import": "./dist/rewrite-import-extensions.mjs",
+      "require": "./dist/rewrite-import-extensions.js"
+    },
     "./dist/tch-runner": "./dist/tch-runner.js",
     "./package.json": "./package.json"
   },

@@ -1,10 +1,13 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
   "extends": "@repo/ts-config/npm-package.json",
-  "include": ["**/*.ts"],
+  "include": ["src/**/*.ts", "tsup.config.ts"],
   "exclude": ["node_modules", "dist"],
   "compilerOptions": {
-    "rootDir": "./src",
-    "outDir": "dist"
+    // tsup builds dist/ (see tsup.config.ts); tsc only type-checks. The base
+    // config's `node` resolution is removed in TypeScript 7.1.
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "noEmit": true
   }
 }

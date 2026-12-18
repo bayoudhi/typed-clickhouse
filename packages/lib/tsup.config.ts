@@ -11,6 +11,9 @@ export default defineConfig({
     // The generator (packages/generator) imports getSourceDir and
     // detectModuleSystem from here: it imports only fs and path.
     "src/compiler-config.ts",
+    // tch-build (packages/generator) imports rewriteImportExtensions from
+    // here, apart from commons.ts, which loads the ClickHouse client.
+    "src/rewrite-import-extensions.ts",
   ],
   format: ["cjs", "esm"],
   dts: true, // Generate declaration file (.d.ts)
