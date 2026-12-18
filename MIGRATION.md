@@ -58,6 +58,18 @@ every command stops with `typed-clickhouse needs Node.js 20.19 or later (or
 22.12 or later), found <version>`. Core alone runs on Node 20. Raise the Node
 version of your CI and deploy images to match.
 
+If you run the CLI through `npx` with the package name, name the command too.
+`@typed-clickhouse/cli` now ships three commands (`typed-clickhouse`,
+`tch-generate` and `tch-build`), and none is named after the package, so npx
+cannot pick one and stops with `could not determine executable to run`:
+
+```diff
+-npx --yes @typed-clickhouse/cli@0.3.2 migrate --clickhouse-url "$URL"
++npx --yes -p @typed-clickhouse/cli@0.4.0 typed-clickhouse migrate --clickhouse-url "$URL"
+```
+
+`npx typed-clickhouse …` from a project that installs the CLI works as before.
+
 ### 2. Remove the plugin, ts-patch and typia
 
 Delete the two entries from the `plugins` array in `tsconfig.json`, and the
@@ -333,6 +345,9 @@ own framework.
   own that re-exports `OlapTable` is not recognised as the library.
 - **Binaries.** `tch-tspc` is gone. `@typed-clickhouse/cli` ships `tch-build`,
   which generates and compiles, and `tch-generate`; `tch-runner` is unchanged.
+  With three commands in the package, `npx @typed-clickhouse/cli <command>`
+  stops working: use `npx -p @typed-clickhouse/cli typed-clickhouse <command>`
+  (see step 1).
 - **Validation.** Rows are validated as before. The runtime validators
   reproduce typia 9.7.2's verdicts, and a parity suite pins that. One
   exception, the one place 0.4 is stricter: a row type that is a class has its
