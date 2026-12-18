@@ -2,7 +2,9 @@ use std::path::Path;
 use std::process::ExitStatus;
 
 use crate::cli::display::Message;
-use crate::framework::typescript::bin::{installed_core_version, library_version_matches};
+use crate::framework::typescript::bin::{
+    installed_core_version, is_dev_cli, library_version_matches,
+};
 use crate::framework::typescript::node_tool::{node_tool_command, run_inherited, NodeTool};
 use crate::project::Project;
 use crate::utilities::constants::CLI_VERSION;
@@ -45,11 +47,15 @@ pub fn generate_models(project: &Project, check: bool) -> Result<RoutineSuccess,
 }
 
 /// Fails, with the error exit code, unless the `@typed-clickhouse/core` that `project_dir` resolves
-/// is `cli_version` (any version, for a development CLI).
+/// is `cli_version`. A development CLI is not checked at all, as `tch-runner` does not check it:
+/// the generator finds core through the project's tsconfig `paths`, with no copy in `node_modules`.
 ///
 /// The version is read from the installed package rather than asked of `tch-runner`, which would
 /// cost a Node start on every build.
 fn check_core_version(project_dir: &Path, cli_version: &str) -> Result<(), RoutineFailure> {
+    if is_dev_cli(cli_version) {
+        return Ok(());
+    }
     installed_core_version(project_dir)
         .and_then(|installed| library_version_matches(cli_version, &installed))
         .map_err(|message| {
@@ -109,6 +115,18 @@ mod tests {
 
         assert_eq!(failure.exit_code, 2);
         assert!(failure.message.details.contains("is not installed"));
+    }
+
+    #[test]
+    fn a_dev_cli_needs_no_core_installed() {
+        let project = tempfile::tempdir().unwrap();
+
+        for cli_version in ["0.0.1", "0.4.1-dev.3"] {
+            assert!(
+                check_core_version(project.path(), cli_version).is_ok(),
+                "{cli_version}"
+            );
+        }
     }
 
     #[test]

@@ -24,7 +24,7 @@ fn bin_path(project_path: &Path) -> String {
 
 /// Whether `cli_version` is a development build, which accepts any library version:
 /// the sentinel `0.0.1` of a local build, or a version with `dev` in it.
-fn is_dev_cli(cli_version: &str) -> bool {
+pub fn is_dev_cli(cli_version: &str) -> bool {
     cli_version == "0.0.1" || cli_version.contains("dev")
 }
 
