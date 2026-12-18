@@ -27,8 +27,8 @@ const isSymbols = (
  * put to TypeScript once each. Every call to the checker is a round trip to
  * TypeScript 7's native process, and the generator asks the same few things
  * of every column: whether the type has a marker property, what the `string`
- * type is, whether a type is assignable to `Date`. On a table of ninety
- * columns, three requests in four were repeats.
+ * type is, whether a type is assignable to `Date`. On a project of a
+ * 70-column table and a 20-column one, three requests in four were repeats.
  *
  * The answers are kept in this checker, so they live as long as the project
  * it came from and no longer: the compiler's types and symbols are objects

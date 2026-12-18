@@ -305,8 +305,8 @@ function main(): void {
       closures: (row) => closures.validate!(row),
     });
 
-    // The generated validators first, then the closures, as the brief orders
-    // them for every row type.
+    // The generated validators first, then the closures: the same order for
+    // every row type.
     const generatedMs = median((row) => generated.validate!(row), rows);
     const closuresMs = median((row) => closures.validate!(row), rows);
     totalRuns += 2 * (WARM_UP_RUNS + TIMED_RUNS);

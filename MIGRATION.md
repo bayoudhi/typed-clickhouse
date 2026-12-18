@@ -24,9 +24,9 @@ later in step 1 and go straight there.
 `tch.generated.ts`, and nothing you write. Each table's yes/no row check is now
 generated as code in the file, so a valid row is checked without walking the
 validation tree, and the columns are written compactly, which offsets the added
-checks: the release gates the file at no bigger than 0.4.0's on its size
-fixture. The verdicts are the same as in 0.4.0, and your tables do not change:
-`typed-clickhouse plan` stays empty.
+checks: on the release's test project (a 70-column and a 20-column table) the
+file is no bigger than 0.4.0's; yours may differ. The verdicts are the same as
+in 0.4.0, and your tables do not change: `typed-clickhouse plan` stays empty.
 
 ### 1. Upgrade the packages and generate again
 
@@ -57,13 +57,18 @@ only code that read `columns` from the generated entry sees a difference.
 
 ### Also changed in 0.4.1
 
-- **`generate models` refuses a core of another version.** The file it writes is
-  only valid for the core it was generated for, so the command now compares the
-  two before it starts. It reads `node_modules/@typed-clickhouse/core/package.json`,
-  from the project directory up through its parents, and on a difference exits
-  `2` with the message from [step 1 of the 0.4 upgrade](#1-upgrade-the-packages-to-04).
-  It also exits `2` when it finds no core there. A development build of the CLI
-  skips the check, as the version check of the other commands already does.
+- **Every command that regenerates `tch.generated.ts` refuses a core of another
+  version.** A file 0.4.1 writes needs 0.4.1 core, so the CLI compares the two
+  before it writes: in `generate models`, and in the build step that `plan`,
+  `migrate`, `dev`, `check` and `build` run first. It reads
+  `node_modules/@typed-clickhouse/core/package.json`, from the project
+  directory up through its parents, and on a difference stops with the message
+  from [step 1 of the 0.4 upgrade](#1-upgrade-the-packages-to-04); `generate
+  models` exits `2`. It stops the same way when it finds no core there. A
+  development build of the CLI skips the check, as the version check of the
+  other commands already does. Before this check, those other commands
+  rewrote the file and then failed to compile it, with an error that did not
+  name the versions.
 - **Dates.** A date or date-time string is now checked without a regular
   expression. It accepts and refuses the same strings.
 

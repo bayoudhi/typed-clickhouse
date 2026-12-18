@@ -74,7 +74,9 @@ bundle that includes it, are no bigger than 0.4.0's.
 - Validators for views. Views have no validation today, and keep none.
 - Any change to the `Column` model, the registry or migration planning. Only
   how the generated file stores columns changes, and core expands them back.
-  The only Rust CLI change is the version check in `generate models`.
+  The only Rust CLI change is the core version check, which every command that
+  regenerates the file now runs first (see "Versions of the file and the
+  library").
 
 ## Anti-goals
 
@@ -229,11 +231,19 @@ the table has an ALIAS, MATERIALIZED or DEFAULT column. Otherwise core uses
 ### Versions of the file and the library
 
 - The generated checks and the tree are written by one CLI version, and
-  checked against the core installed next to it. `generate models` (and
-  `--check`) runs the same CLI-equals-core version check that the `tch-runner`
-  commands already run (`check_library_version` in
-  `apps/cli/src/framework/typescript/bin.rs`), so a 0.4.1 file is never
-  written for a 0.4.0 core.
+  checked against the core installed next to it. Every command that
+  regenerates the file runs the same CLI-equals-core version check first: it is
+  `check_core_version` in `apps/cli/src/framework/typescript/bin.rs`, with the
+  message of the check `tch-runner` already runs (`check_library_version`).
+  `generate models` (and `--check`) calls it, and so does the compile step
+  (`ensure_typescript_compiled`, which runs `tch-build`) behind `plan`,
+  `migrate`, `dev`, `check` and `build`. Without that second call, a 0.4.1 CLI
+  with a 0.4.0 core would rewrite the file and then fail to compile it
+  (`generatedChecks` is not exported by core), and the version message would
+  never show. A 0.4.1 file is never written for a 0.4.0 core.
+- A development build of the CLI skips the check, as `tch-runner` does. The
+  `tch-generate` and `tch-build` binaries alone, run without the CLI, do not
+  check: only the Rust CLI does.
 - The rule stays: upgrade the CLI and core together, then regenerate.
   `--check` fails until you do, because the file's content changes.
 - Format checks are imported from core, not copied into the file. That keeps
@@ -261,8 +271,8 @@ check's time by at least 20%. Either way, write down what was found.
 
 ### Generator speed: findings
 
-Measured on `packages/generator/tests/fixtures/size-project` (a 90-column row
-and a narrow one), with `tch-generate` built by `tsup`, Node 24.9 and
+Measured on `packages/generator/tests/fixtures/size-project` (a 70-column table
+and a 20-column one), with `tch-generate` built by `tsup`, Node 24.9 and
 TypeScript 7.1.2 on an Apple M2 Max. The reference project itself was not
 measured. The counter that tallied the requests was a temporary patch on the
 sync API's transport and is not committed.
@@ -327,13 +337,13 @@ with one run. The converters read a property through
 `checker.getPropertyOfType(type, name)`, which sends the same request as
 `type.getProperty(name)`, so that it reaches the cache.
 
-| On the size fixture                       |     Before |      After |      Change |
-| ----------------------------------------- | ---------: | ---------: | ----------: |
-| requests per run                          |      3,100 |        820 |        −74% |
-| time in the requests                      |    91.7 ms |    55.0 ms |        −40% |
-| `tch-generate --check`, median            | 170–182 ms | 130–139 ms | −21 to −25% |
-| `generateModels` in process, first call   | 121–125 ms |   80–85 ms |        −33% |
-| `generateModels` in process, median of 25 |   97–99 ms |   60–63 ms |        −36% |
+| On the size fixture                             |     Before |      After |      Change |
+| ----------------------------------------------- | ---------: | ---------: | ----------: |
+| requests per run                                |      3,100 |        820 |        −74% |
+| time in the requests                            |    91.7 ms |    55.0 ms |        −40% |
+| `tch-generate --check`, median                  | 170–182 ms | 130–139 ms | −21 to −25% |
+| `generateModels` in process, first call         | 121–125 ms |   80–85 ms |        −33% |
+| `generateModels` in process, median of 15 or 25 |   97–99 ms |   60–63 ms |        −36% |
 
 The `--check` figures are medians over seven rounds (three of 15 runs, three of
 5, one of 25) in which the before and after builds took turns; every round
