@@ -165,6 +165,52 @@ describe("column order of mapped types", function () {
     ]);
   });
 
+  it("orders members an interface inherits from a mapped type like that type", function () {
+    // The order 0.3 (lib's toColumns, TypeScript 5.9) gave: own members, then
+    // Partial<Child>'s in Child's order. TypeScript 7.1 lists the inherited
+    // ones with Base's members first.
+    expect(
+      columnNames({
+        "base.ts": BASE_FILE,
+        "model.ts": `${CHILD}
+          export interface TestModel extends Partial<Child> {
+            extra: string;
+          }
+        `,
+      }),
+    ).to.deep.equal(["extra", "own1", "own2", "base1", "base2"]);
+
+    // An own member that redeclares an inherited one keeps its own place.
+    expect(
+      columnNames({
+        "base.ts": BASE_FILE,
+        "model.ts": `${CHILD}
+          export interface Middle extends Partial<Child> {
+            extra: string;
+          }
+          export interface TestModel extends Middle {
+            own2: number;
+            last: boolean;
+          }
+        `,
+      }),
+    ).to.deep.equal(["own2", "last", "extra", "own1", "base1", "base2"]);
+  });
+
+  it("orders an intersection part by part, each part like its own type", function () {
+    // The orders 0.3 gave: each part's columns in turn, a mapped part's in
+    // its source's order.
+    expect(
+      childColumnNames(`Partial<Child> & { extra: string }`),
+    ).to.deep.equal(["own1", "own2", "base1", "base2", "extra"]);
+    expect(
+      childColumnNames(`{ extra: string } & Readonly<Child>`),
+    ).to.deep.equal(["extra", "own1", "own2", "base1", "base2"]);
+    expect(
+      rowColumnNames(`Omit<Row, "count"> & { extra: string }`),
+    ).to.deep.equal(["id", "createdAt", "zeta", "alpha", "label", "extra"]);
+  });
+
   it("leaves an interface in the checker's order, inherited members last", function () {
     // Not a mapped type, so not reordered: lib gave this order too.
     const files = {
