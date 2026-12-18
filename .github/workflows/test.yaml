@@ -110,6 +110,12 @@ jobs:
       - name: "@typed-clickhouse/lib tests"
         run: pnpm --filter @typed-clickhouse/lib test
 
+      # lib's `test` runs `tsup --no-dts`, which wipes dist/*.d.ts. The
+      # generator's end-to-end test links a project to lib's dist and
+      # type-checks against its declarations, so rebuild them first.
+      - name: "@typed-clickhouse/lib build (with declarations)"
+        run: pnpm --filter @typed-clickhouse/lib build
+
       # The generator reads model types through TypeScript 7's API, which
       # needs Node 20.16 or later; this matrix runs it on every Node we support.
       - name: "@typed-clickhouse/generator typecheck"
