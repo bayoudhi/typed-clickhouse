@@ -3,7 +3,7 @@
  * Internal implementation details for the the library v2 data model (dmv2).
  *
  * This module manages the registration of user-defined dmv2 resources (Tables, SQL
- * resources, WebApps, etc.) and provides functions to serialize these resources into
+ * resources, etc.) and provides functions to serialize these resources into
  * a JSON format (`InfrastructureMap`) expected by the the library infrastructure management
  * system. It also includes the base class (`TypedBase`) used by dmv2 resource classes.
  *
@@ -30,7 +30,6 @@ import {
 } from "./sdk/olapTable";
 import type { TableProjection } from "./sdk/olapTable";
 import { compilerLog } from "../commons";
-import { WebApp } from "./sdk/webApp";
 import { MaterializedView, normalizeRefresh } from "./sdk/materializedView";
 import type { RefreshJson } from "./sdk/materializedView";
 import { View } from "./sdk/view";
@@ -42,11 +41,6 @@ import {
   hasCompiledArtifacts,
   loadModule,
 } from "../compiler-config";
-import {
-  analyzeRegistryLineage,
-  type DependencyAnalysisResult,
-  type InfrastructureSignatureJson,
-} from "./dependencyAnalysis";
 import { findSourceFiles } from "./utils";
 
 /**
@@ -114,138 +108,32 @@ function findUnloadedFiles(): string[] {
 export const isClientOnlyMode = (): boolean =>
   process.env.TCH_CLIENT_ONLY === "true";
 
-class MutationTrackingMap<K, V> extends Map<K, V> {
-  private onMutate: (() => void) | undefined;
-
-  constructor(entries?: Iterable<readonly [K, V]>, onMutate?: () => void) {
-    super(entries);
-    this.onMutate = onMutate;
-  }
-
-  setMutationListener(onMutate: () => void): void {
-    this.onMutate = onMutate;
-  }
-
-  override set(key: K, value: V): this {
-    super.set(key, value);
-    this.onMutate?.();
-    return this;
-  }
-
-  override delete(key: K): boolean {
-    const deleted = super.delete(key);
-    if (deleted) {
-      this.onMutate?.();
-    }
-    return deleted;
-  }
-
-  override clear(): void {
-    if (this.size === 0) {
-      return;
-    }
-    super.clear();
-    this.onMutate?.();
-  }
-}
-
 type InternalRegistry = {
   tables: Map<string, OlapTable<any>>;
   sqlResources: Map<string, SqlResource>;
-  webApps: Map<string, WebApp>;
   materializedViews: Map<string, MaterializedView<any>>;
   views: Map<string, View>;
   selectRowPolicies: Map<string, SelectRowPolicy>;
 };
 
-let registryMutationVersion = 0;
-let lineageCache:
-  | {
-      registry: InternalRegistry;
-      version: number;
-      result: DependencyAnalysisResult;
-    }
-  | undefined;
-
-const markRegistryMutated = () => {
-  registryMutationVersion += 1;
-  lineageCache = undefined;
-};
-
-function toTrackingMap<V>(
-  map: Map<string, V> | undefined,
-): MutationTrackingMap<string, V> {
-  if (map instanceof MutationTrackingMap) {
-    map.setMutationListener(markRegistryMutated);
-    return map;
-  }
-  return new MutationTrackingMap<string, V>(
-    map?.entries(),
-    markRegistryMutated,
-  );
-}
-
 function createRegistryFrom(
   existing?: Partial<InternalRegistry>,
 ): InternalRegistry {
   return {
-    tables: toTrackingMap(existing?.tables),
-    sqlResources: toTrackingMap(existing?.sqlResources),
-    webApps: toTrackingMap(existing?.webApps),
-    materializedViews: toTrackingMap(existing?.materializedViews),
-    views: toTrackingMap(existing?.views),
-    selectRowPolicies: toTrackingMap(existing?.selectRowPolicies),
+    tables: existing?.tables ?? new Map(),
+    sqlResources: existing?.sqlResources ?? new Map(),
+    materializedViews: existing?.materializedViews ?? new Map(),
+    views: existing?.views ?? new Map(),
+    selectRowPolicies: existing?.selectRowPolicies ?? new Map(),
   };
 }
 
 /**
  * Internal registry holding all defined the library dmv2 resources.
- * Populated by the constructors of OlapTable, SqlResource, WebApp, etc.
+ * Populated by the constructors of OlapTable, SqlResource, etc.
  * Accessed via `getInternalRegistry()`.
  */
-const tch_internal: InternalRegistry = {
-  tables: new MutationTrackingMap<string, OlapTable<any>>(
-    undefined,
-    markRegistryMutated,
-  ),
-  sqlResources: new MutationTrackingMap<string, SqlResource>(
-    undefined,
-    markRegistryMutated,
-  ),
-  webApps: new MutationTrackingMap<string, WebApp>(
-    undefined,
-    markRegistryMutated,
-  ),
-  materializedViews: new MutationTrackingMap<string, MaterializedView<any>>(
-    undefined,
-    markRegistryMutated,
-  ),
-  views: new MutationTrackingMap<string, View>(undefined, markRegistryMutated),
-  selectRowPolicies: new MutationTrackingMap<string, SelectRowPolicy>(
-    undefined,
-    markRegistryMutated,
-  ),
-};
-
-function getCachedLineage(
-  registry: InternalRegistry,
-): DependencyAnalysisResult {
-  if (
-    lineageCache &&
-    lineageCache.registry === registry &&
-    lineageCache.version === registryMutationVersion
-  ) {
-    return lineageCache.result;
-  }
-
-  const result = analyzeRegistryLineage(registry);
-  lineageCache = {
-    registry,
-    version: registryMutationVersion,
-    result,
-  };
-  return result;
-}
+const tch_internal: InternalRegistry = createRegistryFrom();
 /**
  * Engine-specific configuration types using discriminated union pattern
  */
@@ -459,12 +347,11 @@ interface TableJson {
   /** Optional seed filter for `tch seed clickhouse`. */
   seedFilter?: { limit?: number; where?: string };
 }
-interface WebAppJson {
-  name: string;
-  mountPath: string;
-  metadata?: { description?: string };
-  pullsDataFrom: InfrastructureSignatureJson[];
-  pushesDataTo: InfrastructureSignatureJson[];
+
+/** Identifies an infrastructure component a SQL resource reads from or writes to. */
+interface InfrastructureSignatureJson {
+  id: string;
+  kind: "Table" | "View" | "MaterializedView" | "SqlResource";
 }
 
 interface SqlResourceJson {
@@ -935,19 +822,18 @@ function convertTableConfigToEngineConfig(
 
 export const toInfraMap = (registry: InternalRegistry) => {
   const tables: { [key: string]: TableJson } = {};
-  // Streams, Ingest APIs, consumption APIs, and Workflows no longer exist in
-  // this fork. These keys stay in the InfrastructureMap (always empty) so the
+  // Streams, Ingest APIs, consumption APIs, Workflows, and Web Apps no longer
+  // exist in this fork. These keys stay in the InfrastructureMap (always empty) so the
   // JSON shape consumed by the Rust CLI is unchanged.
   const topics: { [key: string]: never } = {};
   const ingestApis: { [key: string]: never } = {};
   const apis: { [key: string]: never } = {};
   const workflows: { [key: string]: never } = {};
+  const webApps: { [key: string]: never } = {};
   const sqlResources: { [key: string]: SqlResourceJson } = {};
-  const webApps: { [key: string]: WebAppJson } = {};
   const materializedViews: { [key: string]: MaterializedViewJson } = {};
   const views: { [key: string]: ViewJson } = {};
   const selectRowPolicies: { [key: string]: SelectRowPolicyJson } = {};
-  const lineage = getCachedLineage(registry);
 
   registry.tables.forEach((table) => {
     const id =
@@ -1128,17 +1014,6 @@ export const toInfraMap = (registry: InternalRegistry) => {
     };
   });
 
-  registry.webApps.forEach((webApp) => {
-    const webAppLineage = lineage.webAppByName.get(webApp.name);
-    webApps[webApp.name] = {
-      name: webApp.name,
-      mountPath: webApp.config.mountPath || "/",
-      metadata: webApp.config.metadata,
-      pullsDataFrom: webAppLineage?.pullsDataFrom ?? [],
-      pushesDataTo: webAppLineage?.pushesDataTo ?? [],
-    };
-  });
-
   // Serialize materialized views with structured data
   registry.materializedViews.forEach((mv) => {
     materializedViews[mv.name] = {
@@ -1256,7 +1131,6 @@ const loadIndex = async () => {
   const registry = getInternalRegistry();
   registry.tables.clear();
   registry.sqlResources.clear();
-  registry.webApps.clear();
   registry.materializedViews.clear();
   registry.views.clear();
   registry.selectRowPolicies.clear();

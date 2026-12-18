@@ -9,7 +9,6 @@
 
 import { OlapTable } from "./sdk/olapTable";
 import { SqlResource } from "./sdk/sqlResource";
-import { WebApp } from "./sdk/webApp";
 import { MaterializedView } from "./sdk/materializedView";
 import { View } from "./sdk/view";
 import { SelectRowPolicy } from "./sdk/selectRowPolicy";
@@ -47,23 +46,6 @@ export function getSqlResources(): Map<string, SqlResource> {
  */
 export function getSqlResource(name: string): SqlResource | undefined {
   return getInternalRegistry().sqlResources.get(name);
-}
-
-/**
- * Get all registered web apps.
- * @returns A Map of web app name to WebApp instance
- */
-export function getWebApps(): Map<string, WebApp> {
-  return getInternalRegistry().webApps;
-}
-
-/**
- * Get a registered web app by name.
- * @param name - The name of the web app
- * @returns The WebApp instance or undefined if not found
- */
-export function getWebApp(name: string): WebApp | undefined {
-  return getInternalRegistry().webApps.get(name);
 }
 
 /**

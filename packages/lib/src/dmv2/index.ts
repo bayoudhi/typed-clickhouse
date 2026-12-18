@@ -63,20 +63,12 @@ export { SqlResource } from "./sdk/sqlResource";
 export { View } from "./sdk/view";
 export { SelectRowPolicy, SelectRowPolicyConfig } from "./sdk/selectRowPolicy";
 export { LifeCycle } from "./sdk/lifeCycle";
-export {
-  WebApp,
-  WebAppConfig,
-  WebAppHandler,
-  FrameworkApp,
-} from "./sdk/webApp";
 
 export {
   getTables,
   getTable,
   getSqlResources,
   getSqlResource,
-  getWebApps,
-  getWebApp,
   getMaterializedViews,
   getMaterializedView,
   getViews,

@@ -23,7 +23,7 @@
 export type { Key, JWT } from "./browserCompatible";
 
 // ClickHouse resources: tables, views, materialized views, SQL resources,
-// row-level security, life cycle, and the generic WebApp host.
+// row-level security, and life cycle.
 export {
   ClickHouseEngines,
   Aggregated,
@@ -42,17 +42,11 @@ export {
   SelectRowPolicy,
   SelectRowPolicyConfig,
   LifeCycle,
-  WebApp,
-  WebAppConfig,
-  WebAppHandler,
-  FrameworkApp,
   // Registry functions
   getTables,
   getTable,
   getSqlResources,
   getSqlResource,
-  getWebApps,
-  getWebApp,
   getView,
   getViews,
   getMaterializedView,

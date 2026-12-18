@@ -51,7 +51,6 @@ describe("OlapTable Versioning", () => {
     const registry = getInternalRegistry();
     registry.tables.clear();
     registry.sqlResources.clear();
-    registry.webApps.clear();
     registry.materializedViews.clear();
     registry.views.clear();
   });
