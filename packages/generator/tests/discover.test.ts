@@ -348,6 +348,29 @@ export const events = new OlapTable<EventRow>("events");
     ).to.deep.equal([{ key: "events", file: "packages/lib/src/models.ts" }]);
   });
 
+  it("is not moved to the project's directory by a module augmentation of the package", function () {
+    // `declare module "@typed-clickhouse/core"` merges into the package's
+    // module symbol, but it sits in a user file: it says nothing about where
+    // the library is.
+    const augment = `import "@typed-clickhouse/core";
+declare module "@typed-clickhouse/core" {
+  interface OlapTable<T> {
+    describeTable(): string;
+  }
+}
+`;
+    expect(
+      resources(
+        {
+          "tsconfig.json": tsconfig(),
+          "app/augment.ts": augment,
+          "app/models.ts": EVENTS,
+        },
+        "dmv2/sdk/olapTable.ts",
+      ),
+    ).to.deep.equal(events);
+  });
+
   it("does not take a look-alike OlapTable under the project's packages/lib/src for the library's", function () {
     const lookAlike = `export class OlapTable<T> {
   constructor(readonly name: string, readonly row?: T) {}

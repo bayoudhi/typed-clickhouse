@@ -17,6 +17,7 @@ import {
   isPropertyAssignment,
   isSatisfiesExpression,
   isShorthandPropertyAssignment,
+  isSourceFile,
   isSpreadAssignment,
   isStringLiteral,
   isTypeReferenceNode,
@@ -84,7 +85,9 @@ const CLASS_NAMES = { table: "OlapTable", view: "MaterializedView" } as const;
  * `new OlapTable<T>(…)` calls of its own, which are not the project's
  * resources. Which files are the library's is decided by where
  * `@typed-clickhouse/core` resolves in this program (see {@link libraryRoots}),
- * never by what a path is called.
+ * never by what a path is called. Known limit: only a file that imports
+ * `@typed-clickhouse/core` directly establishes that location, so a wrapper
+ * package that re-exports `OlapTable` is not recognised.
  *
  * Keys come from literal types: an `OlapTable`'s name argument, with the
  * config's `version` appended (`events_1.0`) when it is a non-empty string
@@ -183,9 +186,12 @@ function libraryRoots(
         );
       }
       for (const declaration of module.declarations) {
-        const resolved = declaration.resolve()?.getSourceFile().fileName;
-        if (resolved !== undefined) {
-          roots.add(packageRoot(resolved, project.root));
+        // Only the module's own file says where the library is. A
+        // `declare module "@typed-clickhouse/core" { … }` augmentation merges
+        // into the same symbol but sits in a user file.
+        const node = declaration.resolve();
+        if (node !== undefined && isSourceFile(node)) {
+          roots.add(packageRoot(node.fileName, project.root));
         }
       }
     }
