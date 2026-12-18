@@ -16,3 +16,16 @@ export class GeneratorError extends Error {
     this.name = "GeneratorError";
   }
 }
+
+/** The end of the messages for shapes a later version may support. */
+export const NOT_YET = "is not supported by typed-clickhouse generate yet";
+
+/**
+ * What both walks (the column reader and the validation tree) say of a type
+ * that contains itself: it has no finite list of columns, and no tree that
+ * ends. `type` is the type as TypeScript prints it, `path` where in the row
+ * it was met again (`items[].children`).
+ */
+export function recursiveTypeMessage(type: string, path: string): string {
+  return `recursive type ${type} on ${path} ${NOT_YET}`;
+}

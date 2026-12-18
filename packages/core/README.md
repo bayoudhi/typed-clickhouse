@@ -156,10 +156,11 @@ throws the same errors, worded with `MaterializedView`.
   template-literal keys);
 - `Map`, `Set`, `RegExp` and typed arrays such as `Uint8Array`.
 
-The message for the last two names the property, as in
-`app/index.ts:4: index signature [key: number] on m is not supported by typed-clickhouse generate yet`.
-A recursive type stops generation with a stack overflow error that does not
-name the property. A `Record<string, T>` is supported.
+The message names the property, as in
+`app/index.ts:4: index signature [key: number] on m is not supported by typed-clickhouse generate yet`
+or, for a type that contains itself,
+`app/index.ts:4: recursive type Node on children[] is not supported by typed-clickhouse generate yet`.
+A `Record<string, T>` is supported.
 
 ### Compiling
 

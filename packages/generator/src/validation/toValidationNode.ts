@@ -26,13 +26,15 @@ import {
   type TypeReference,
 } from "typescript/sync";
 import { propertiesInColumnOrder } from "../columns/columnOrder";
-import { GeneratorError, type SourceLocation } from "../errors";
+import {
+  GeneratorError,
+  NOT_YET,
+  recursiveTypeMessage,
+  type SourceLocation,
+} from "../errors";
 import { isTag, readTagChecks, refuseTagChecks } from "./tags";
 
 type Node = ValidationNode<ExpressionSource>;
-
-/** The end of the messages for shapes a later version may support. */
-const NOT_YET = "is not supported by typed-clickhouse generate yet";
 
 /**
  * Global classes typia checked with `instanceof` (and Map and Set, which it
@@ -140,9 +142,7 @@ class Walk {
   /** `build()`, with `type` marked as being walked while it runs. */
   private inside(type: Type, path: string, build: () => Node): Node {
     if (this.enclosing.has(type.id)) {
-      throw this.error(
-        `recursive type ${this.text(type)} on ${pathText(path)} ${NOT_YET}`,
-      );
+      throw this.error(recursiveTypeMessage(this.text(type), pathText(path)));
     }
     this.enclosing.add(type.id);
     try {

@@ -27,11 +27,13 @@ import {
   type TypeReference,
 } from "typescript/sync";
 import { propertiesInColumnOrder } from "./columnOrder";
+import { ColumnWalk } from "./columnWalk";
 import { documentationComment } from "./docComment";
 import { enumConvert, isEnum } from "./enumConvert";
 import {
   IndexType,
   NullType,
+  RecursiveType,
   UnknownType,
   UnresolvedType,
   UnsupportedFeature,
@@ -112,6 +114,7 @@ const isNumberType = (t: Type, checker: Checker): boolean => {
 const handleAggregated = (
   t: Type,
   checker: Checker,
+  walk: ColumnWalk,
   fieldName: string,
   typeName: string,
 ): AggregationFunction | undefined => {
@@ -135,7 +138,14 @@ const handleAggregated = (
     const argumentTypes = checker
       .getTypeArguments(types as TypeReference)
       .map((argT) => {
-        return tsTypeToDataType(argT, checker, fieldName, typeName, false)[2];
+        return tsTypeToDataType(
+          argT,
+          checker,
+          walk,
+          fieldName,
+          typeName,
+          false,
+        )[2];
       });
     return { functionName: functionStringLiteral.value, argumentTypes };
   } else {
@@ -156,7 +166,11 @@ const getTaggedType = (
 };
 
 // JSON mapping: recognize SomeInterface & ClickHouseJson<...>
-const getJsonMappedType = (t: Type, checker: Checker): DataType | null => {
+const getJsonMappedType = (
+  t: Type,
+  checker: Checker,
+  walk: ColumnWalk,
+): DataType | null => {
   const mappingSymbol = getPropertyDeep(t, "_clickhouse_mapped_type");
   if (mappingSymbol === undefined) return null;
   const mappedType = checker.getNonNullableType(
@@ -242,9 +256,16 @@ const getJsonMappedType = (t: Type, checker: Checker): DataType | null => {
   // Build typed paths from the base interface's columns (top-level only)
   let typedPaths: Array<[string, DataType]> = [];
   try {
-    const cols = toColumns(base, checker, { allowIndexSignatures: false });
+    const columnsOfBase = () =>
+      readColumns(base, checker, walk, { allowIndexSignatures: false });
+    // A bare `ClickHouseJson` column is its own base, and already marked.
+    const cols =
+      base.id === t.id ? columnsOfBase() : walk.inside(base, columnsOfBase);
     typedPaths = cols.map((c) => [c.name, c.data_type]);
-  } catch (_) {
+  } catch (e) {
+    // A type that contains itself has no typed paths to fall back to: not in
+    // lib, which gave it an untyped JSON column.
+    if (e instanceof RecursiveType) throw e;
     // Fallback silently if we cannot derive columns
     typedPaths = [];
   }
@@ -278,6 +299,7 @@ const getJsonMappedType = (t: Type, checker: Checker): DataType | null => {
 const handleSimpleAggregated = (
   t: Type,
   checker: Checker,
+  walk: ColumnWalk,
   fieldName: string,
   typeName: string,
 ): SimpleAggregationFunction | undefined => {
@@ -298,6 +320,7 @@ const handleSimpleAggregated = (
     const argumentType = tsTypeToDataType(
       argType,
       checker,
+      walk,
       fieldName,
       typeName,
       false,
@@ -589,6 +612,7 @@ const isSingleUnderscoreMetaObject = (t: Type, checker: Checker): boolean => {
 const handleRecordType = (
   t: Type,
   checker: Checker,
+  walk: ColumnWalk,
   fieldName: string,
   typeName: string,
   isJwt: boolean,
@@ -603,6 +627,7 @@ const handleRecordType = (
   const [, , keyType] = tsTypeToDataType(
     indexInfo.keyType,
     checker,
+    walk,
     `${fieldName}_key`,
     typeName,
     isJwt,
@@ -612,6 +637,7 @@ const handleRecordType = (
   const [, , valueType] = tsTypeToDataType(
     indexInfo.valueType,
     checker,
+    walk.index(checker.typeToString(indexInfo.keyType)),
     `${fieldName}_value`,
     typeName,
     isJwt,
@@ -718,10 +744,13 @@ const checkColumnHasNoDefault = (c: Column) => {
 const handleNested = (
   t: Type,
   checker: Checker,
+  walk: ColumnWalk,
   fieldName: string,
   jwt: boolean,
 ): Nested => {
-  const columns = toColumns(t, checker, { allowIndexSignatures: false });
+  const columns = readColumns(t, checker, walk, {
+    allowIndexSignatures: false,
+  });
   columns.forEach(checkColumnHasNoDefault);
   return {
     name: getNestedName(t, fieldName),
@@ -730,23 +759,54 @@ const handleNested = (
   };
 };
 
-const handleNamedTuple = (t: Type, checker: Checker): NamedTupleType => {
+const handleNamedTuple = (
+  t: Type,
+  checker: Checker,
+  walk: ColumnWalk,
+): NamedTupleType => {
   return {
-    fields: toColumns(t, checker, { allowIndexSignatures: false }).flatMap(
-      (c) => {
-        if (c.name === "_clickhouse_mapped_type") return [];
+    fields: readColumns(t, checker, walk, {
+      allowIndexSignatures: false,
+    }).flatMap((c) => {
+      if (c.name === "_clickhouse_mapped_type") return [];
 
-        checkColumnHasNoDefault(c);
-        const t = c.required ? c.data_type : { nullable: c.data_type };
-        return [[c.name, t]];
-      },
-    ),
+      checkColumnHasNoDefault(c);
+      const t = c.required ? c.data_type : { nullable: c.data_type };
+      return [[c.name, t]];
+    }),
   };
 };
 
+/**
+ * The nullability, annotations and data type of `t`. Not in lib: every type
+ * that can hold others is marked while it is read, so that one reached again
+ * from inside itself (`type Tree = string | Tree[]`, `{ [k: string]: Json }`,
+ * as well as an interface with a property of its own type) fails with a
+ * {@link RecursiveType} in place of a stack overflow.
+ */
 const tsTypeToDataType = (
   t: Type,
   checker: Checker,
+  walk: ColumnWalk,
+  fieldName: string,
+  typeName: string,
+  isJwt: boolean,
+  typeNode?: TypeNode,
+): [boolean, [string, any][], DataType] => {
+  const nonNull = t.getNonNullableType();
+  const canHoldItself =
+    nonNull.isObjectType() ||
+    nonNull.isIntersectionType() ||
+    nonNull.isUnionType();
+  const read = () =>
+    readDataType(t, checker, walk, fieldName, typeName, isJwt, typeNode);
+  return canHoldItself ? walk.inside(nonNull, read) : read();
+};
+
+const readDataType = (
+  t: Type,
+  checker: Checker,
+  walk: ColumnWalk,
   fieldName: string,
   typeName: string,
   isJwt: boolean,
@@ -763,10 +823,17 @@ const tsTypeToDataType = (
   const nonNull = t.getNonNullableType();
   const nullable = nonNull != t;
 
-  const aggregationFunction = handleAggregated(t, checker, fieldName, typeName);
+  const aggregationFunction = handleAggregated(
+    t,
+    checker,
+    walk,
+    fieldName,
+    typeName,
+  );
   const simpleAggregationFunction = handleSimpleAggregated(
     t,
     checker,
+    walk,
     fieldName,
     typeName,
   );
@@ -810,7 +877,7 @@ const tsTypeToDataType = (
   if (isEnum(nonNull)) {
     dataType = enumConvert(nonNull);
   } else {
-    const jsonCandidate = getJsonMappedType(nonNull, checker);
+    const jsonCandidate = getJsonMappedType(nonNull, checker, walk);
     if (jsonCandidate !== null) {
       dataType = jsonCandidate;
     } else if (isStringAnyRecord(nonNull, checker)) {
@@ -850,6 +917,7 @@ const tsTypeToDataType = (
         tsTypeToDataType(
           nonNull.getNumberIndexType()!,
           checker,
+          walk.index(""),
           fieldName,
           typeName,
           isJwt,
@@ -857,14 +925,21 @@ const tsTypeToDataType = (
         ),
       );
     } else if (isNamedTuple(nonNull, checker)) {
-      dataType = handleNamedTuple(nonNull, checker);
+      dataType = handleNamedTuple(nonNull, checker, walk);
     } else if (isRecordType(nonNull, checker)) {
-      dataType = handleRecordType(nonNull, checker, fieldName, typeName, isJwt);
+      dataType = handleRecordType(
+        nonNull,
+        checker,
+        walk,
+        fieldName,
+        typeName,
+        isJwt,
+      );
     } else if (
       withoutTags.isClassOrInterface() ||
       (withoutTags.flags & TypeFlags.Object) !== 0
     ) {
-      dataType = handleNested(withoutTags, checker, fieldName, isJwt);
+      dataType = handleNested(withoutTags, checker, walk, fieldName, isJwt);
     } else if (nonNull == checker.getNeverType()) {
       dataType = throwNullType(fieldName, typeName);
     } else {
@@ -964,6 +1039,21 @@ export const toColumns = (
   checker: Checker,
   options: ToColumnsOptions,
 ): Column[] => {
+  const walk = ColumnWalk.start(checker);
+  return walk.inside(t, () => readColumns(t, checker, walk, options));
+};
+
+/**
+ * `t`'s columns. `t` is already marked in `walk` by the caller, which is the
+ * one that knows whether `t` is a root (a row type, a JSON column's
+ * interface) or a type {@link tsTypeToDataType} has marked.
+ */
+const readColumns = (
+  t: Type,
+  checker: Checker,
+  walk: ColumnWalk,
+  options: ToColumnsOptions,
+): Column[] => {
   // Only check for index signatures if not explicitly allowed
   if (
     !options.allowIndexSignatures &&
@@ -991,6 +1081,7 @@ export const toColumns = (
     const [nullable, annotations, dataType] = tsTypeToDataType(
       type,
       checker,
+      walk.property(prop.name),
       prop.name,
       t.getSymbol()?.name || "inline_type",
       isJwt,

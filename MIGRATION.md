@@ -154,10 +154,10 @@ own framework.
   keeps the compiler's order. Existing tables are unaffected: the schema diff
   matches columns by name, so a reorder produces no DDL. Only a table created
   after the upgrade gets the new order.
-- **Not supported yet.** Generation fails on recursive types (inside a JSON
-  column too). It fails with a message that names the property on index
-  signatures and `Record` keys that are not `string` (number or
-  template-literal keys), and on `Map`, `Set`, `RegExp` and typed arrays.
+- **Not supported yet.** Generation fails, with a message that names the
+  property, on recursive types (inside a JSON column too), on index signatures
+  and `Record` keys that are not `string` (number or template-literal keys),
+  and on `Map`, `Set`, `RegExp` and typed arrays.
 - **Line endings.** The check compares the file byte for byte. A
   `tch.generated.ts` checked out with CRLF line endings reads as stale, and so
   does one a formatter rewrote. Add `tch.generated.ts text eol=lf` to

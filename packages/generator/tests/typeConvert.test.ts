@@ -589,6 +589,295 @@ describe("typeConvert unresolved types", function () {
   });
 });
 
+// Ruling R18: a recursive type has no finite column list, in a JSON column
+// too. The walk fails on it, with the wording the validation walk uses, in
+// place of recursing until the stack is gone.
+describe("typeConvert recursive types", function () {
+  const NOT_YET = "is not supported by typed-clickhouse generate yet";
+
+  /** The GeneratorError `toColumns` throws for `source`'s TestModel. */
+  function refusal(source: string): GeneratorError {
+    try {
+      testModelColumns(source);
+    } catch (e) {
+      expect(e).to.be.instanceOf(GeneratorError);
+      return e as GeneratorError;
+    }
+    throw new Error("expected a GeneratorError, nothing was thrown");
+  }
+
+  it("refuses a property that holds the row type again", function () {
+    const error = refusal(`
+      export interface TestModel {
+        name: string;
+        children: TestModel[];
+      }
+    `);
+
+    expect(error.message).to.equal(
+      `recursive type TestModel on children[] ${NOT_YET}`,
+    );
+  });
+
+  it("refuses a nullable or optional property of the row type", function () {
+    const message = (declared: string) =>
+      refusal(`
+        export interface TestModel {
+          name: string;
+          next: ${declared};
+        }
+      `).message;
+
+    expect(message("TestModel | null")).to.equal(
+      `recursive type TestModel on next ${NOT_YET}`,
+    );
+    expect(message("TestModel | undefined")).to.equal(
+      `recursive type TestModel on next ${NOT_YET}`,
+    );
+  });
+
+  it("refuses a recursion that goes through a nested object", function () {
+    const error = refusal(`
+      interface Inner {
+        label: string;
+        back: TestModel;
+      }
+
+      export interface TestModel {
+        name: string;
+        inner: Inner;
+      }
+    `);
+
+    expect(error.message).to.equal(
+      `recursive type TestModel on inner.back ${NOT_YET}`,
+    );
+  });
+
+  it("refuses a recursion between two types that neither is the row type", function () {
+    const error = refusal(`
+      interface A {
+        b: B;
+      }
+      interface B {
+        a: A;
+      }
+
+      export interface TestModel {
+        a: A;
+      }
+    `);
+
+    expect(error.message).to.equal(`recursive type A on a.b.a ${NOT_YET}`);
+  });
+
+  it("refuses a recursion through a map value", function () {
+    const error = refusal(`
+      export interface TestModel {
+        byName: Record<string, TestModel>;
+      }
+    `);
+
+    expect(error.message).to.equal(
+      `recursive type TestModel on byName[string] ${NOT_YET}`,
+    );
+  });
+
+  it("refuses a recursion through a named tuple", function () {
+    const error = refusal(`
+      import { ClickHouseNamedTuple } from "@typed-clickhouse/core";
+
+      interface Pair {
+        left: string;
+        rest: Pair & ClickHouseNamedTuple;
+      }
+
+      export interface TestModel {
+        pair: Pair & ClickHouseNamedTuple;
+      }
+    `);
+
+    expect(error.message).to.equal(
+      `recursive type Pair & ClickHouseNamedTuple on pair.rest ${NOT_YET}`,
+    );
+  });
+
+  it("refuses a recursion through a union alias", function () {
+    const error = refusal(`
+      type Tree = string | Tree[];
+
+      export interface TestModel {
+        value: Tree;
+      }
+    `);
+
+    expect(error.message).to.equal(
+      `recursive type Tree on value[number] ${NOT_YET}`,
+    );
+  });
+
+  it("refuses an alias of an array of itself and a map of itself", function () {
+    expect(
+      refusal(`
+        type Tree = Tree[];
+
+        export interface TestModel {
+          value: Tree;
+        }
+      `).message,
+    ).to.equal(`recursive type Tree on value[] ${NOT_YET}`);
+
+    expect(
+      refusal(`
+        interface Json {
+          [key: string]: Json;
+        }
+
+        export interface TestModel {
+          value: Json;
+        }
+      `).message,
+    ).to.equal(`recursive type Json on value[string] ${NOT_YET}`);
+  });
+
+  it("refuses a recursion in an aggregate function's argument", function () {
+    const error = refusal(`
+      import { Aggregated } from "@typed-clickhouse/core";
+
+      interface Node {
+        latest: Aggregated<"argMax", [Node, Date]>;
+      }
+
+      export interface TestModel {
+        node: Node;
+      }
+    `);
+
+    expect(error.message).to.equal(
+      `recursive type Node on node.latest ${NOT_YET}`,
+    );
+  });
+
+  it("refuses a generic type that expands itself at every level, which never meets the same type twice", function () {
+    const error = refusal(`
+      interface Box<T> {
+        value: T;
+        inner: Box<T[]>;
+      }
+
+      export interface TestModel {
+        box: Box<string>;
+      }
+    `);
+
+    expect(error.message).to.match(
+      /^recursive type nested more than 100 levels deep on box\.inner\.inner\S* \.\.\. \S+ is not supported by typed-clickhouse generate yet$/,
+    );
+  });
+
+  it("refuses a recursive type inside a JSON column", function () {
+    // getJsonMappedType reads the typed paths of the JSON column's interface
+    // and used to give up silently when that failed.
+    const error = refusal(`
+      import { ClickHouseJson } from "@typed-clickhouse/core";
+
+      interface TreeNode {
+        name: string;
+        children: TreeNode[];
+      }
+
+      export interface TestModel {
+        id: string;
+        payload: TreeNode & ClickHouseJson;
+      }
+    `);
+
+    expect(error.message).to.equal(
+      `recursive type TreeNode on payload.children[] ${NOT_YET}`,
+    );
+  });
+
+  it("refuses a JSON column whose interface holds the row type", function () {
+    const error = refusal(`
+      import { ClickHouseJson } from "@typed-clickhouse/core";
+
+      export interface TestModel {
+        id: string;
+        payload: TestModel & ClickHouseJson;
+      }
+    `);
+
+    expect(error.message).to.equal(
+      `recursive type TestModel on payload ${NOT_YET}`,
+    );
+  });
+
+  it("does not take one type used twice side by side for a recursion", function () {
+    const source = `
+      interface Point {
+        x: number;
+        y: number;
+      }
+
+      export interface TestModel {
+        a: Point;
+        b: Point;
+        path: Point[];
+        byName: Record<string, Point>;
+        maybe: Point | null;
+      }
+    `;
+
+    const columns = testModelColumns(source);
+
+    expect(columns.map((c) => c.name)).to.deep.equal([
+      "a",
+      "b",
+      "path",
+      "byName",
+      "maybe",
+    ]);
+    const [a, b] = columns.map((c) => c.data_type as { columns: unknown[] });
+    expect(a.columns).to.have.length(2);
+    expect(b.columns).to.have.length(2);
+  });
+
+  it("does not take a bare JSON column for a recursion", function () {
+    const columns = testModelColumns(`
+      import { ClickHouseJson } from "@typed-clickhouse/core";
+
+      export interface TestModel {
+        plain: ClickHouseJson;
+        limited: ClickHouseJson<10>;
+        maybe: ClickHouseJson | null;
+      }
+    `);
+
+    expect(columns.map((c) => c.name)).to.deep.equal([
+      "plain",
+      "limited",
+      "maybe",
+    ]);
+  });
+
+  it("does not take a type that is shared by two JSON columns for a recursion", function () {
+    const columns = testModelColumns(`
+      import { ClickHouseJson } from "@typed-clickhouse/core";
+
+      interface Shape {
+        kind: string;
+      }
+
+      export interface TestModel {
+        first: Shape & ClickHouseJson;
+        second: Shape & ClickHouseJson;
+      }
+    `);
+
+    expect(columns.map((c) => c.name)).to.deep.equal(["first", "second"]);
+  });
+});
+
 describe("openProject", function () {
   it('opens a project whose tsconfig sets "moduleResolution": "node"', function () {
     // TypeScript 7.1 removed node10 resolution (TS5108). The generator

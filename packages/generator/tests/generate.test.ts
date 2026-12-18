@@ -517,6 +517,76 @@ export const events = new OlapTable<EventRow>("events", {}, models.events);
     );
   });
 
+  it("refuses a recursive row type at the resource, naming the property", function () {
+    const tables = `import { OlapTable } from "@typed-clickhouse/core";
+import { models } from "./tch.generated";
+
+export interface EventRow {
+  id: string;
+  children: EventRow[];
+}
+
+export const events = new OlapTable<EventRow>("events", {}, models.events);
+`;
+    withTempDir(
+      { "tsconfig.json": tsconfig(), "app/tables.ts": tables },
+      (root) => {
+        const error = generatorError(() =>
+          generateModels({ projectRoot: root, check: false }),
+        );
+        expect(error.location).to.deep.equal({
+          file: "app/tables.ts",
+          line: lineOf(tables, "new "),
+        });
+        expect(error.message).to.equal(
+          "recursive type EventRow on children[] is not supported by typed-clickhouse generate yet",
+        );
+        expect(fs.existsSync(generatedPath(root))).to.equal(false);
+      },
+    );
+  });
+
+  it("refuses a recursive JSON column of a view, which has no validation tree to refuse it", function () {
+    const tables = `import { ClickHouseJson, MaterializedView } from "@typed-clickhouse/core";
+import { models } from "./tch.generated";
+
+interface TreeNode {
+  name: string;
+  children: TreeNode[];
+}
+
+export interface AggRow {
+  day: string;
+  tree: TreeNode & ClickHouseJson;
+}
+
+export const aggregates = new MaterializedView<AggRow>(
+  {
+    materializedViewName: "aggregates_mv",
+    selectStatement: "SELECT 1",
+    selectTables: [],
+    targetTable: { name: "aggregates" },
+  },
+  models.aggregates_mv,
+);
+`;
+    withTempDir(
+      { "tsconfig.json": tsconfig(), "app/tables.ts": tables },
+      (root) => {
+        const error = generatorError(() =>
+          generateModels({ projectRoot: root, check: false }),
+        );
+        expect(error.location).to.deep.equal({
+          file: "app/tables.ts",
+          line: lineOf(tables, "new "),
+        });
+        expect(error.message).to.equal(
+          "recursive type TreeNode on tree.children[] is not supported by typed-clickhouse generate yet",
+        );
+      },
+    );
+  });
+
   it("prints nothing, even on tags that have no column type of their own", function () {
     const rows = `type Tag<Props> = { "typia.tag"?: Props };
 type Email = Tag<{
@@ -705,6 +775,27 @@ export const events = new OlapTable<EventRow>("events", {}, models.audit);
         expect(failed.stderr).to.equal(
           `app/tables.ts:${lineOf(tables, "new ")}: OlapTable "events" was given models["audit"]. Pass models["events"].\n`,
         );
+      },
+    );
+  });
+
+  it("exits 2 on a recursive row type, printing <file>:<line>: <message>, not a stack overflow", function () {
+    const tables = `import { OlapTable } from "@typed-clickhouse/core";
+import { models } from "./tch.generated";
+
+export interface EventRow { id: string; children: EventRow[] }
+export const events = new OlapTable<EventRow>("events", {}, models.events);
+`;
+    withTempDir(
+      { "tsconfig.json": tsconfig(), "app/tables.ts": tables },
+      (root) => {
+        const failed = run([], root);
+        expect(failed.code).to.equal(2);
+        expect(failed.stdout).to.equal("");
+        expect(failed.stderr).to.equal(
+          `app/tables.ts:${lineOf(tables, "new ")}: recursive type EventRow on children[] is not supported by typed-clickhouse generate yet\n`,
+        );
+        expect(fs.existsSync(generatedPath(root))).to.equal(false);
       },
     );
   });

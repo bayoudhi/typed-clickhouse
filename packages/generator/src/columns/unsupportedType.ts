@@ -1,4 +1,5 @@
 import type { Type } from "typescript/sync";
+import { GeneratorError } from "../errors";
 
 // The errors the column reader throws. Ported from lib's
 // dataModels/dataModelTypes.ts; `UnknownType` now holds a TypeScript 7 `Type`.
@@ -76,5 +77,15 @@ export class UnresolvedType extends Error {
     this.name = "UnresolvedType";
     this.fieldName = fieldName;
     this.typeName = typeName;
+  }
+}
+
+// Not in lib: lib read a type that contains itself until the stack ran out.
+// A GeneratorError, as the validation walk's refusal of the same type is, with
+// no location: `located` in generate.ts gives it the resource's.
+export class RecursiveType extends GeneratorError {
+  constructor(message: string) {
+    super(message, undefined);
+    this.name = "RecursiveType";
   }
 }
