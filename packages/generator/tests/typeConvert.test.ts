@@ -589,7 +589,7 @@ describe("typeConvert unresolved types", function () {
   });
 });
 
-// Ruling R18: a recursive type has no finite column list, in a JSON column
+// A recursive type has no finite column list, in a JSON column
 // too. The walk fails on it, with the wording the validation walk uses, in
 // place of recursing until the stack is gone.
 describe("typeConvert recursive types", function () {
