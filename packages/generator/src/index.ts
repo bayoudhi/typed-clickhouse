@@ -4,3 +4,6 @@ export { GeneratorError } from "./errors";
 export type { SourceLocation } from "./errors";
 export { openProject } from "./project";
 export type { GeneratorProject } from "./project";
+export { readTagChecks } from "./validation/tags";
+export type { TagTarget } from "./validation/tags";
+export { toValidationNode } from "./validation/toValidationNode";
