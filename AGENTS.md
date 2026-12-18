@@ -65,13 +65,15 @@ Multi-language monorepo (Rust CLI + TypeScript library) using PNPM workspaces, T
   parity corpus (`packages/lib/tests/parity/`)
 - **Golden gate** (`packages/core/tests/golden.test.sh`): builds a fixture with
   `tch-build` and asserts the schema it emits does not drift from the captured
-  baseline (`golden/baseline.json`). It packs core and installs it with the
-  project's own TypeScript, and CI runs it once per supported compiler:
-  `PROJECT_TS=6.0.3` and `PROJECT_TS=7.1.2` (6.0.3 by default). It runs the
-  bundled CLI, so build first: `pnpm --filter @typed-clickhouse/lib exec tsup
-  --no-dts && pnpm --filter @typed-clickhouse/core build && pnpm --filter
-  @typed-clickhouse/cli build`. `packages/core/tests/hoisting-regression.sh`
-  does the same under pnpm's strict layout.
+  baseline (`golden/baseline.json`). It packs core and the CLI, installs both
+  with the project's own TypeScript, runs the installed `tch-build`, and checks
+  it compiled with that TypeScript. CI runs it once per supported compiler:
+  `PROJECT_TS=6.0.3` and `PROJECT_TS=7.1.2` (6.0.3 by default), and once more
+  on Node 20.19.0. The CLI's tarball packs its bundles, so build first:
+  `pnpm --filter @typed-clickhouse/lib exec tsup --no-dts && pnpm --filter
+  @typed-clickhouse/core build && pnpm --filter @typed-clickhouse/cli build`.
+  `packages/core/tests/hoisting-regression.sh` does the same under pnpm's
+  strict layout.
 - **Live-server tests** (`apps/cli/src/infrastructure/olap/clickhouse/*_live.rs`):
   run against a real ClickHouse and are skipped unless `TC_LIVE_CLICKHOUSE=1`.
   Start one with `docker compose -f docker-compose.test.yml up -d --wait`, then

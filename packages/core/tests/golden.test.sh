@@ -8,8 +8,12 @@
 # *something*; this verifies it produces the *same* thing.
 #
 # The project compiles with the TypeScript named by PROJECT_TS (default 6.0.3);
-# the gate runs once per compiler we support. It runs the bundled CLI, so
-# build lib, core and the cli first (pnpm build).
+# the gate runs once per compiler we support. Core and the CLI are both
+# installed from their packed tarballs, as a project would install them, and
+# the fixture runs the CLI's own tch-build and tch-generate from
+# node_modules/.bin: the CLI's TypeScript 7 must resolve from where the CLI is
+# installed, next to the project's PROJECT_TS. Build lib, core and the cli
+# first (pnpm build): the CLI's tarball packs its dist/.
 set -euo pipefail
 cd "$(dirname "$0")"
 TESTS_DIR=$PWD
@@ -26,15 +30,19 @@ done
 [ -f golden/baseline.json ] || { echo "FAIL: no baseline — run capture-baseline.sh first"; exit 1; }
 
 PKG=$(cd .. && pnpm pack --pack-destination /tmp | tail -1)
+CLI_PKG=$(cd "$REPO/apps/cli-npm" && pnpm pack --pack-destination /tmp | tail -1)
 
-# Copy to a unique filename. Package managers key their content-addressed store
+# Copy to unique filenames. Package managers key their content-addressed store
 # on the tarball path, so republishing the same version under the same name can
 # silently install a stale copy and turn this gate into a no-op.
-UNIQ="/tmp/golden-$(date +%s)-$(basename "$PKG")"
+STAMP=$(date +%s)
+UNIQ="/tmp/golden-$STAMP-$(basename "$PKG")"
+CLI_UNIQ="/tmp/golden-$STAMP-$(basename "$CLI_PKG")"
 cp "$PKG" "$UNIQ"
+cp "$CLI_PKG" "$CLI_UNIQ"
 
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK" "$UNIQ"' EXIT
+trap 'rm -rf "$WORK" "$UNIQ" "$CLI_UNIQ"' EXIT
 
 # Same layout as capture-baseline.sh: tch-runner's dmv2-serializer loads
 # ./dist/app/index.js, so the fixture is a the library app, not a loose module.
@@ -45,14 +53,31 @@ cd "$WORK"
 # worth covering, complementing the strict-hoisting fixture in
 # hoisting-regression.sh.
 npm init -y >/dev/null
-npm install --silent "$UNIQ" "typescript@${PROJECT_TS}"
+npm install --silent "$UNIQ" "$CLI_UNIQ" "typescript@${PROJECT_TS}"
 
 # Generates app/tch.generated.ts, then compiles with the project's own
 # TypeScript, which the install above made PROJECT_TS.
-node "$REPO/apps/cli-npm/dist/tch-build.js"
+BUILD_OUT=$(node_modules/.bin/tch-build) || {
+  echo "$BUILD_OUT"
+  echo "FAIL: tch-build failed" >&2
+  exit 1
+}
+echo "$BUILD_OUT"
+
+# tch-build names both compilers. The model types are read with the CLI's
+# TypeScript 7, and the project compiles with its own.
+if ! echo "$BUILD_OUT" | grep -q '^Read model types with TypeScript 7\.'; then
+  echo "FAIL: tch-build did not read the model types with TypeScript 7" >&2
+  exit 1
+fi
+COMPILED_WITH=$(echo "$BUILD_OUT" | sed -n 's/^Compiling with TypeScript //p')
+if [ "$COMPILED_WITH" != "$PROJECT_TS" ]; then
+  echo "FAIL: tch-build compiled with TypeScript '$COMPILED_WITH', not the project's $PROJECT_TS" >&2
+  exit 1
+fi
 
 # The file tch-build just wrote is the one tch-generate would write.
-node "$REPO/apps/cli-npm/dist/tch-generate.js" --check || {
+node_modules/.bin/tch-generate --check || {
   echo "FAIL: tch-generate --check says the file tch-build just wrote is stale" >&2
   exit 1
 }

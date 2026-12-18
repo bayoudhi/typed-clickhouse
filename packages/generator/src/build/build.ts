@@ -50,10 +50,11 @@ interface Compiler {
  * `.tch/compiled`, and `.tch/.compile-config.json` records where.
  *
  * Hands the generator's warnings to `warn` once the models are generated.
- * Prints one line through `log` once the models are generated and the compiler
- * is chosen, before compiling: `Read model types with TypeScript <version>`,
- * the version of the TypeScript the generator reads types with, which is not
- * always the one that compiles.
+ * Prints two lines through `log` once the models are generated and the
+ * compiler is chosen, before compiling: `Read model types with TypeScript
+ * <version>`, the version of the TypeScript the generator reads types with,
+ * then `Compiling with TypeScript <version>`, the one that compiles the
+ * project. They are not always the same.
  *
  * Fails with, in the order the steps run:
  * - a {@link GeneratorError} when the models cannot be generated, before
@@ -80,8 +81,10 @@ export function buildProject(options: {
 
   const compiler = resolveCompiler(root);
   // The generator reads the model types with its own TypeScript, whichever one
-  // compiles the project. Say which, before `tsc` starts printing.
+  // compiles the project. Say which, and which compiles, before `tsc` starts
+  // printing.
   options.log(`Read model types with TypeScript ${modelReaderVersion()}`);
+  options.log(`Compiling with TypeScript ${compiler.version}`);
   const moduleSystem = detectModuleSystem(root);
   // The argument wins (Docker builds pass one), then the tsconfig, then the
   // default. `tsc` is only told an outDir the tsconfig does not already give.

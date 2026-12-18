@@ -21,9 +21,16 @@ const tooOld = (version: string): string =>
 
 /**
  * What a successful `tch-build` prints, and all it prints: the TypeScript the
- * model types were read with. The hoisting regression greps for this line.
+ * model types were read with, always 7.1, then the one that compiles the
+ * project, whose version matches `compiler` (a regular expression). The golden
+ * gate and the hoisting regression check both lines.
  */
-const READ_WITH_TS7 = /^Read model types with TypeScript 7\.1\.\d+\n$/;
+const built = (compiler: string): RegExp =>
+  new RegExp(
+    `^Read model types with TypeScript 7\\.1\\.\\d+\nCompiling with TypeScript ${compiler}\n$`,
+  );
+/** {@link built} when the project compiles with the bundled TypeScript 7.1. */
+const BUILT_WITH_TS7 = built("7\\.1\\.\\d+");
 
 const ROWS = `export interface EventRow {
   id: string;
@@ -165,7 +172,7 @@ describe("tch-build", function () {
           fs.existsSync(path.join(root, ".tch/compiled/app/index.js")),
         ).to.equal(true);
         expect(compilerVersion(root, ".tch/compiled")).to.match(/^7\.1\./);
-        expect(result.stdout).to.match(READ_WITH_TS7);
+        expect(result.stdout).to.match(BUILT_WITH_TS7);
         expect(
           readJson(path.join(root, ".tch/.compile-config.json")),
         ).to.deep.equal({ outDir: ".tch/compiled" });
@@ -185,7 +192,7 @@ export type EventRow = Omit<Base, "x">;
         const result = tchBuild(root);
 
         expect(result.code, result.stdout + result.stderr).to.equal(0);
-        expect(result.stdout).to.match(READ_WITH_TS7);
+        expect(result.stdout).to.match(BUILT_WITH_TS7);
         expect(result.stderr).to.match(
           /^app\/tables\.ts:\d+: warning: models\["events"\]: the order of its Key columns .*MIGRATION\.md#column-order\n$/,
         );
@@ -410,7 +417,7 @@ export type EventRow = Omit<Base, "x">;
         expect(compilerVersion(root, ".tch/compiled")).to.equal("6.0.3");
         // The model types are read with the generator's TypeScript 7, even
         // though the project compiles with its own 6.0.
-        expect(result.stdout).to.match(READ_WITH_TS7);
+        expect(result.stdout).to.match(built("6\\.0\\.3"));
         expect(
           readJson(path.join(root, ".tch/.compile-config.json")),
         ).to.deep.equal({ outDir: ".tch/compiled" });
