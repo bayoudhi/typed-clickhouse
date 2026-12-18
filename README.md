@@ -48,6 +48,10 @@ npx typed-clickhouse generate models
 
 There is no compiler plugin. Your project builds with plain `tsc`.
 
+Upgrading from 0.3? 0.4 replaces the compiler plugin with that generated file,
+which is a breaking change. Follow the
+[upgrade guide](MIGRATION.md#upgrading-from-03-to-04).
+
 How to keep the file up to date, including a check for CI, is in the
 [`@typed-clickhouse/core` README](packages/core/README.md#generating-model-metadata).
 
@@ -112,6 +116,11 @@ npx typed-clickhouse migrate
 connection inline than put it in the config file — useful in CI, and the way
 to keep credentials out of the repository.
 
+To run the CLI in CI without installing it, name the command after the
+package: `npx --yes -p @typed-clickhouse/cli@<version> typed-clickhouse plan`.
+`npx @typed-clickhouse/cli plan` does not work, because the package ships more
+than one command.
+
 ## Working from an existing database
 
 If the tables already exist and you want them described in TypeScript rather
@@ -162,8 +171,8 @@ optional.
 
 - [`@typed-clickhouse/core` README](packages/core/README.md) — library API,
   generating model metadata, and serverless configuration
-- [`MIGRATION.md`](MIGRATION.md) — moving a project over from the predecessor
-  tool
+- [`MIGRATION.md`](MIGRATION.md) — upgrading from 0.3 to 0.4, and moving a
+  project over from the predecessor tool
 - [`AGENTS.md`](AGENTS.md) — building this repository, running the tests, and
   the release process
 
