@@ -9,10 +9,12 @@ use serde_json::json;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::path::{Component, Path, PathBuf};
 
 // Use shared, language-agnostic sanitization (underscores) from utilities
 use crate::infrastructure::olap::clickhouse::extract_version_from_table_name;
 use crate::infrastructure::olap::clickhouse::queries::BufferEngine;
+use crate::utilities::constants::TYPESCRIPT_GENERATED_MODELS_MODULE;
 pub use ident::sanitize_identifier;
 
 /// Map a string to a valid TypeScript PascalCase identifier (for types/classes/consts).
@@ -46,7 +48,7 @@ fn map_column_type_to_typescript(
         }
         ColumnType::BigInt => "bigint".to_string(),
         ColumnType::Float(FloatType::Float64) => "number".to_string(),
-        ColumnType::Float(FloatType::Float32) => "number & typia.tags.Type<\"float\">".to_string(),
+        ColumnType::Float(FloatType::Float32) => "number & tags.Type<\"float\">".to_string(),
         ColumnType::Decimal { precision, scale } => {
             format!("string & ClickHouseDecimal<{precision}, {scale}>")
         }
@@ -54,14 +56,12 @@ fn map_column_type_to_typescript(
         ColumnType::DateTime {
             precision: Some(precision),
         } => {
-            format!("string & typia.tags.Format<\"date-time\"> & ClickHousePrecision<{precision}>")
+            format!("string & tags.Format<\"date-time\"> & ClickHousePrecision<{precision}>")
         }
         // Framework Date (standard) -> ClickHouse Date32 (4 bytes)
-        ColumnType::Date => "string & typia.tags.Format<\"date\">".to_string(),
+        ColumnType::Date => "string & tags.Format<\"date\">".to_string(),
         // Framework Date16 (memory-optimized) -> ClickHouse Date (2 bytes)
-        ColumnType::Date16 => {
-            "string & typia.tags.Format<\"date\"> & ClickHouseByteSize<2>".to_string()
-        }
+        ColumnType::Date16 => "string & tags.Format<\"date\"> & ClickHouseByteSize<2>".to_string(),
         ColumnType::Enum(data_enum) => enums.get(data_enum).unwrap().to_string(),
         ColumnType::Array {
             element_type,
@@ -120,9 +120,9 @@ fn map_column_type_to_typescript(
             }
         }
         ColumnType::Bytes => "Uint8Array".to_string(),
-        ColumnType::Uuid => "string & typia.tags.Format<\"uuid\">".to_string(),
-        ColumnType::IpV4 => "string & typia.tags.Format<\"ipv4\">".to_string(),
-        ColumnType::IpV6 => "string & typia.tags.Format<\"ipv6\">".to_string(),
+        ColumnType::Uuid => "string & tags.Format<\"uuid\">".to_string(),
+        ColumnType::IpV4 => "string & tags.Format<\"ipv4\">".to_string(),
+        ColumnType::IpV6 => "string & tags.Format<\"ipv6\">".to_string(),
         ColumnType::Nullable(inner) => {
             let inner_type = map_column_type_to_typescript(inner, enums, nested, json_types);
             format!("{inner_type} | undefined")
@@ -338,6 +338,7 @@ const BASE_IMPORTS: &[&str] = &[
     "ClickHousePrecision",
     "ClickHouseByteSize",
     "ClickHouseNamedTuple",
+    "FixedString",
     "ClickHouseEngines",
     "ClickHouseDefault",
     "WithDefault",
@@ -353,6 +354,11 @@ const BASE_IMPORTS: &[&str] = &[
 /// `uses_low_cardinality` below). Same export-surface requirement applies.
 const SIMPLE_AGGREGATED_IMPORT: &str = "SimpleAggregated";
 const LOW_CARDINALITY_IMPORT: &str = "LowCardinality";
+
+/// The tag types a column's type is intersected with (`string & tags.Format<"uuid">`).
+/// Imported on its own line from `@typed-clickhouse/core`, and covered by the same
+/// export-surface requirement as [`BASE_IMPORTS`].
+const TAGS_IMPORT: &str = "tags";
 
 /// Symbols unconditionally imported from `@typed-clickhouse/core` in
 /// a second import line, for the ClickHouse geometry types referenced by
@@ -371,7 +377,86 @@ const GEO_IMPORTS: &[&str] = &[
     "ClickHouseMultiPolygon",
 ];
 
-pub fn tables_to_typescript(tables: &[Table], life_cycle: Option<LifeCycle>) -> String {
+/// The module specifier a file written to `file` imports `models` by: `tch.generated`
+/// in `source_dir`, relative to the directory `file` is in.
+///
+/// `file` and `source_dir` are relative to `project_root` unless absolute. `esm` says the
+/// project is ESM (`"type": "module"`), as `compiler-config`'s `detectModuleSystem` reads it.
+/// A CommonJS project gets the bare module name: `typed-clickhouse build` compiles with
+/// `bundler` resolution, which takes `./tch.generated`. An ESM project type-checks with
+/// `nodenext` too, which wants the extension the compiled file has, `.js`, as the type
+/// imports in `tch.generated.ts` itself.
+pub fn generated_models_import_path(
+    project_root: &Path,
+    source_dir: &str,
+    file: &Path,
+    esm: bool,
+) -> String {
+    let generated = lexically_normalized(
+        &project_root
+            .join(source_dir)
+            .join(TYPESCRIPT_GENERATED_MODELS_MODULE),
+    );
+    let file = lexically_normalized(&project_root.join(file));
+    let from: Vec<Component> = file.parent().unwrap_or(&file).components().collect();
+    let to: Vec<Component> = generated.components().collect();
+
+    let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut parts: Vec<String> = vec!["..".to_string(); from.len() - shared];
+    parts.extend(
+        to[shared..]
+            .iter()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+    );
+
+    let mut specifier = parts.join("/");
+    if esm {
+        specifier.push_str(".js");
+    }
+    // A name like `.rows` is a directory, not a relative prefix: only `../` is left as is.
+    if specifier.starts_with("../") {
+        specifier
+    } else {
+        format!("./{specifier}")
+    }
+}
+
+/// `path` with its `.` and `..` components resolved, without looking at the file system.
+fn lexically_normalized(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push(component);
+                }
+            }
+            other => normalized.push(other),
+        }
+    }
+    normalized
+}
+
+/// The key of `models` that holds a table's generated entry: the table's name, with
+/// `_<version>` after it when the config sets a (non-empty) `version`.
+fn registry_key(name: &str, version: Option<&str>) -> String {
+    match version {
+        Some(version) if !version.is_empty() => format!("{name}_{version}"),
+        _ => name.to_string(),
+    }
+}
+
+/// The TypeScript for `tables`: their row types and `OlapTable` declarations.
+///
+/// Each `OlapTable` takes its entry of `models`, imported from `models_import_path`, as its
+/// last argument. The code needs `typed-clickhouse generate models` to have written that
+/// file before it type-checks.
+pub fn tables_to_typescript(
+    tables: &[Table],
+    life_cycle: Option<LifeCycle>,
+    models_import_path: &str,
+) -> String {
     let mut output = String::new();
 
     let uses_simple_aggregate = tables.iter().any(|table| {
@@ -416,7 +501,14 @@ pub fn tables_to_typescript(tables: &[Table], life_cycle: Option<LifeCycle>) -> 
         GEO_IMPORTS.join(", ")
     )
     .unwrap();
-    writeln!(output, "import typia from \"typia\";").unwrap();
+    writeln!(
+        output,
+        "import {{ {TAGS_IMPORT} }} from \"@typed-clickhouse/core\";"
+    )
+    .unwrap();
+    // The entry each resource takes as its last argument: `typed-clickhouse generate models`
+    // writes it, keyed by registry key.
+    writeln!(output, "import {{ models }} from {models_import_path:?};").unwrap();
     writeln!(output).unwrap();
 
     // Collect all enums, nested types, and json types
@@ -734,9 +826,18 @@ pub fn tables_to_typescript(tables: &[Table], life_cycle: Option<LifeCycle>) -> 
         } else {
             &table.name
         };
+        // Skip version for externally managed tables — the infra map appends
+        // `_{version}` to the table name, which would corrupt external table names
+        // that don't follow this tool's naming convention.
+        let emitted_version = if life_cycle == Some(LifeCycle::ExternallyManaged) {
+            None
+        } else {
+            table.version.as_ref().map(|version| version.to_string())
+        };
+        let key = registry_key(table_name, emitted_version.as_deref());
         writeln!(
             output,
-            "export const {}Table = new OlapTable<{}>(\"{}\", {{",
+            "export const {}Table = new OlapTable<{}>({:?}, {{",
             var_name, table.name, table_name
         )
         .unwrap();
@@ -1001,13 +1102,8 @@ pub fn tables_to_typescript(tables: &[Table], life_cycle: Option<LifeCycle>) -> 
                 writeln!(output, "    tablesRegexp: {:?},", tables_regexp).unwrap();
             }
         }
-        // Skip version for externally managed tables — the infra map appends
-        // `_{version}` to the table name, which would corrupt external table names
-        // that don't follow this tool's naming convention.
-        if life_cycle != Some(LifeCycle::ExternallyManaged) {
-            if let Some(version) = &table.version {
-                writeln!(output, "    version: {:?},", version).unwrap();
-            }
+        if let Some(version) = &emitted_version {
+            writeln!(output, "    version: {:?},", version).unwrap();
         }
         // Add table settings if present (works for all engines)
         if let Some(settings) = &table.table_settings {
@@ -1084,7 +1180,7 @@ pub fn tables_to_typescript(tables: &[Table], life_cycle: Option<LifeCycle>) -> 
             }
             writeln!(output, "    ],").unwrap();
         }
-        writeln!(output, "}});").unwrap();
+        writeln!(output, "}}, models[{key:?}]);").unwrap();
         writeln!(output).unwrap();
     }
 
@@ -1101,6 +1197,322 @@ mod tests {
     use crate::framework::core::partial_infrastructure_map::LifeCycle;
     use crate::infrastructure::olap::clickhouse::queries::ClickhouseEngine;
     use regex::Regex;
+
+    /// What every test passes as the import path: the output file sits beside
+    /// `tch.generated.ts`, as the default `app/externalModels.ts` does.
+    const MODELS_IMPORT: &str = "./tch.generated";
+
+    fn test_column(name: &str, data_type: ColumnType) -> Column {
+        Column {
+            name: name.to_string(),
+            data_type,
+            required: true,
+            unique: false,
+            primary_key: false,
+            default: None,
+            annotations: vec![],
+            comment: None,
+            ttl: None,
+            codec: None,
+            materialized: None,
+            alias: None,
+        }
+    }
+
+    fn test_table(
+        name: &str,
+        version: Option<&str>,
+        life_cycle: LifeCycle,
+        columns: Vec<Column>,
+    ) -> Table {
+        use crate::framework::versions::Version;
+
+        Table {
+            name: name.to_string(),
+            columns,
+            order_by: OrderBy::Fields(vec!["id".to_string()]),
+            partition_by: None,
+            sample_by: None,
+            engine: ClickhouseEngine::MergeTree,
+            version: version.map(|v| Version::from_string(v.to_string())),
+            source_primitive: PrimitiveSignature {
+                name: name.to_string(),
+                primitive_type: PrimitiveTypes::DataModel,
+            },
+            metadata: None,
+            life_cycle,
+            engine_params_hash: None,
+            table_settings_hash: None,
+            table_settings: None,
+            indexes: vec![],
+            projections: vec![],
+            database: None,
+            table_ttl_setting: None,
+            cluster_name: None,
+            primary_key_expression: None,
+            seed_filter: Default::default(),
+        }
+    }
+
+    #[test]
+    fn output_has_no_typia_and_registers_every_table() {
+        let tagged = vec![
+            test_column("id", ColumnType::Uuid),
+            test_column("day", ColumnType::Date),
+            test_column("old_day", ColumnType::Date16),
+            test_column("at", ColumnType::DateTime { precision: Some(3) }),
+            test_column("ratio", ColumnType::Float(FloatType::Float32)),
+            test_column("v4", ColumnType::IpV4),
+            test_column("v6", ColumnType::IpV6),
+        ];
+        let tables = vec![
+            test_table("events", None, LifeCycle::FullyManaged, tagged),
+            test_table(
+                "audit_1_0",
+                Some("1.0"),
+                LifeCycle::FullyManaged,
+                vec![test_column("id", ColumnType::String)],
+            ),
+        ];
+
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
+
+        assert!(
+            !result.contains("typia"),
+            "no typia import or tag may be emitted. Got: {result}"
+        );
+        assert!(result.contains("import { tags } from \"@typed-clickhouse/core\";"));
+        assert!(result.contains("import { models } from \"./tch.generated\";"));
+        for tag in [
+            "tags.Format<\"uuid\">",
+            "tags.Format<\"date\">",
+            "tags.Format<\"date\"> & ClickHouseByteSize<2>",
+            "tags.Format<\"date-time\"> & ClickHousePrecision<3>",
+            "tags.Type<\"float\">",
+            "tags.Format<\"ipv4\">",
+            "tags.Format<\"ipv6\">",
+        ] {
+            assert!(
+                result.contains(&format!("string & {tag}"))
+                    || result.contains(&format!("number & {tag}")),
+                "expected the {tag} tag from core's `tags`. Got: {result}"
+            );
+        }
+        assert!(result.contains("}, models[\"events\"]);"));
+        assert!(result.contains("}, models[\"audit_1.0\"]);"));
+        assert_eq!(
+            result.matches("new OlapTable<").count(),
+            result.matches(", models[\"").count(),
+            "every OlapTable takes its generated entry as the last argument. Got: {result}"
+        );
+    }
+
+    #[test]
+    fn registry_key_is_the_emitted_name_with_the_emitted_version() {
+        // (table name, table version, life cycle of the file, emitted name,
+        //  whether a version is emitted, registry key)
+        let cases = [
+            ("events", None, None, "events", None, "events"),
+            (
+                "events_1_0",
+                Some("1.0"),
+                None,
+                "events",
+                Some("1.0"),
+                "events_1.0",
+            ),
+            (
+                "events_2_10_3",
+                Some("2.10.3"),
+                None,
+                "events",
+                Some("2.10.3"),
+                "events_2.10.3",
+            ),
+            // The name carries a version the table does not: the name stays whole.
+            ("events_1_0", None, None, "events_1_0", None, "events_1_0"),
+            // Externally managed: the name is kept whole and no version is emitted.
+            (
+                "events_1_0",
+                Some("1.0"),
+                Some(LifeCycle::ExternallyManaged),
+                "events_1_0",
+                None,
+                "events_1_0",
+            ),
+        ];
+
+        for (name, version, life_cycle, emitted_name, emitted_version, key) in cases {
+            let table_life_cycle = life_cycle.unwrap_or(LifeCycle::FullyManaged);
+            let tables = vec![test_table(
+                name,
+                version,
+                table_life_cycle,
+                vec![test_column("id", ColumnType::String)],
+            )];
+
+            let result = tables_to_typescript(&tables, life_cycle, MODELS_IMPORT);
+
+            assert!(
+                result.contains(&format!("new OlapTable<{name}>(\"{emitted_name}\", {{")),
+                "{name}: expected the name {emitted_name:?}. Got: {result}"
+            );
+            match emitted_version {
+                Some(v) => assert!(
+                    result.contains(&format!("    version: \"{v}\",")),
+                    "{name}: expected version {v:?}. Got: {result}"
+                ),
+                None => assert!(
+                    !result.contains("version:"),
+                    "{name}: expected no version. Got: {result}"
+                ),
+            }
+            assert!(
+                result.contains(&format!("}}, models[\"{key}\"]);")),
+                "{name}: expected the registry key {key:?}. Got: {result}"
+            );
+        }
+    }
+
+    #[test]
+    fn table_name_and_registry_key_are_escaped_alike() {
+        let tables = vec![test_table(
+            "we\"ird",
+            None,
+            LifeCycle::FullyManaged,
+            vec![test_column("id", ColumnType::String)],
+        )];
+
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
+
+        assert!(result.contains("(\"we\\\"ird\", {"), "Got: {result}");
+        assert!(
+            result.contains("}, models[\"we\\\"ird\"]);"),
+            "Got: {result}"
+        );
+    }
+
+    #[test]
+    fn models_import_is_the_path_it_is_given() {
+        let tables = vec![test_table(
+            "events",
+            None,
+            LifeCycle::FullyManaged,
+            vec![test_column("id", ColumnType::String)],
+        )];
+
+        let result = tables_to_typescript(&tables, None, "../tch.generated");
+
+        assert!(result.contains("import { models } from \"../tch.generated\";"));
+        assert!(!result.contains("\"./tch.generated\""));
+    }
+
+    #[test]
+    fn models_import_path_is_relative_to_the_file_that_imports_it() {
+        let root = std::path::Path::new("/work/project");
+        let cases = [
+            // (source dir, file written, import path)
+            ("app", "app/externalModels.ts", "./tch.generated"),
+            ("app", "./app/externalModels.ts", "./tch.generated"),
+            ("app", "app/models/external.ts", "../tch.generated"),
+            ("app", "app/models/deep/external.ts", "../../tch.generated"),
+            ("app", "app/../app/external.ts", "./tch.generated"),
+            ("app", "external.ts", "./app/tch.generated"),
+            ("app", "other/external.ts", "../app/tch.generated"),
+            (
+                "app",
+                "/work/project/app/db/external.ts",
+                "../tch.generated",
+            ),
+            ("app/", "app/db/external.ts", "../tch.generated"),
+            ("./app", "app/external.ts", "./tch.generated"),
+            ("src/app", "src/app/db/external.ts", "../tch.generated"),
+            ("src/app", "src/other.ts", "./app/tch.generated"),
+        ];
+
+        for (source_dir, file, expected) in cases {
+            assert_eq!(
+                generated_models_import_path(root, source_dir, std::path::Path::new(file), false),
+                expected,
+                "source dir {source_dir:?}, file {file:?}"
+            );
+        }
+    }
+
+    /// A CommonJS project (no `"type": "module"`) imports `tch.generated` by its bare module name:
+    /// `typed-clickhouse build` compiles with `bundler` resolution, which takes it.
+    #[test]
+    fn models_import_path_has_no_extension_in_a_cjs_project() {
+        let root = std::path::Path::new("/work/project");
+        for file in ["app/externalModels.ts", "app/a/b/external.ts", "x.ts"] {
+            let path = generated_models_import_path(root, "app", std::path::Path::new(file), false);
+            assert!(path.ends_with("/tch.generated"), "{file}: {path}");
+        }
+    }
+
+    /// An ESM project (`"type": "module"`) type-checks the pulled file with `nodenext` too, which
+    /// wants the extension the compiled file will have: `.js`.
+    #[test]
+    fn models_import_path_ends_in_js_in_an_esm_project() {
+        let root = std::path::Path::new("/work/project");
+        let cases = [
+            // (file written, import path)
+            ("app/externalModels.ts", "./tch.generated.js"),
+            ("app/db/externalModels.ts", "../tch.generated.js"),
+            ("app/db/deep/external.ts", "../../tch.generated.js"),
+            ("external.ts", "./app/tch.generated.js"),
+        ];
+
+        for (file, expected) in cases {
+            assert_eq!(
+                generated_models_import_path(root, "app", std::path::Path::new(file), true),
+                expected,
+                "file {file:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fixed_string_column_imports_fixed_string() {
+        let tables = vec![
+            test_table(
+                "hashes",
+                None,
+                LifeCycle::FullyManaged,
+                vec![test_column("md5", ColumnType::FixedString { length: 16 })],
+            ),
+            // Used only inside an array: the import does not depend on where it is used.
+            test_table(
+                "blocks",
+                None,
+                LifeCycle::FullyManaged,
+                vec![test_column(
+                    "ids",
+                    ColumnType::Array {
+                        element_type: Box::new(ColumnType::FixedString { length: 8 }),
+                        element_nullable: false,
+                    },
+                )],
+            ),
+        ];
+
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
+
+        assert!(
+            result.contains("md5: string & FixedString<16>;"),
+            "Got: {result}"
+        );
+        let core_import = result
+            .lines()
+            .find(|line| line.starts_with("import { OlapTable,"))
+            .expect("the base import line");
+        assert!(
+            core_import
+                .split([' ', ','])
+                .any(|name| name == "FixedString"),
+            "FixedString must be imported from core. Got: {core_import}"
+        );
+    }
 
     #[test]
     fn test_nested_types() {
@@ -1225,7 +1637,7 @@ mod tests {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
         println!("{result}");
         assert!(result.contains(
             r#"export interface Address {
@@ -1243,7 +1655,7 @@ export interface User {
 export const UserTable = new OlapTable<User>("User", {
     orderByFields: ["id"],
     engine: ClickHouseEngines.MergeTree,
-});"#
+}, models["User"]);"#
         ));
     }
 
@@ -1317,7 +1729,7 @@ export const UserTable = new OlapTable<User>("User", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
 
         // The generated code should have S3Queue properties at the same level as orderByFields
         assert!(result.contains("engine: ClickHouseEngines.S3Queue,"));
@@ -1375,7 +1787,7 @@ export const UserTable = new OlapTable<User>("User", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
 
         // Settings should work for all engines, not just S3Queue
         assert!(result.contains("engine: ClickHouseEngines.MergeTree,"));
@@ -1458,7 +1870,7 @@ export const UserTable = new OlapTable<User>("User", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
 
         // Check that ver and isDeleted parameters are correctly generated
         assert!(result.contains("engine: ClickHouseEngines.ReplacingMergeTree,"));
@@ -1510,7 +1922,7 @@ export const UserTable = new OlapTable<User>("User", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
         println!("{result}");
 
         // Ensure flat structure is generated (NOT nested engine: { engine: ... })
@@ -1600,7 +2012,7 @@ export const UserTable = new OlapTable<User>("User", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
         println!("{result}");
 
         // Ensure flat structure with all parameters
@@ -1670,7 +2082,7 @@ export const UserTable = new OlapTable<User>("User", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
         assert!(result.contains("indexes: ["));
         assert!(result.contains("name: \"idx1\""));
         assert!(result.contains("type: \"bloom_filter\""));
@@ -1751,7 +2163,7 @@ export const UserTable = new OlapTable<User>("User", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
         println!("{result}");
         assert!(result.contains(
             r#"export enum Status {
@@ -1767,7 +2179,7 @@ export interface Task {
 export const TaskTable = new OlapTable<Task>("Task", {
     orderByFields: ["id"],
     engine: ClickHouseEngines.MergeTree,
-});"#
+}, models["Task"]);"#
         ));
     }
 
@@ -1842,7 +2254,7 @@ export const TaskTable = new OlapTable<Task>("Task", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
 
         // Import should include ClickHouseTTL
         assert!(result.contains("ClickHouseTTL"));
@@ -1919,7 +2331,7 @@ export const TaskTable = new OlapTable<Task>("Task", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
         println!("{}", result);
 
         // Check for JSON inner interface generation
@@ -1974,7 +2386,7 @@ export const TaskTable = new OlapTable<Task>("Task", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
         assert!(result.contains("database: \"analytics_db\""));
     }
 
@@ -2049,7 +2461,7 @@ export const TaskTable = new OlapTable<Task>("Task", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
 
         // Verify TSDoc comments are output for fields with comments
         assert!(
@@ -2116,7 +2528,8 @@ export const TaskTable = new OlapTable<Task>("Task", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, Some(LifeCycle::ExternallyManaged));
+        let result =
+            tables_to_typescript(&tables, Some(LifeCycle::ExternallyManaged), MODELS_IMPORT);
 
         assert!(
             !result.contains("version:"),
@@ -2190,7 +2603,7 @@ export const TaskTable = new OlapTable<Task>("Task", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
         assert!(
             result.contains("projections: ["),
             "Output should contain projections array. Got: {}",
@@ -2279,7 +2692,7 @@ export const TaskTable = new OlapTable<Task>("Task", {
             seed_filter: Default::default(),
         }];
 
-        let result = tables_to_typescript(&tables, None);
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
 
         assert!(
             result.contains("LowCardinality"),
@@ -2340,10 +2753,11 @@ export const TaskTable = new OlapTable<Task>("Task", {
 
     /// Regression test for the "IngestPipeline" defect: `typed-clickhouse db pull`
     /// writes `import { ...BASE_IMPORTS } from "@typed-clickhouse/core"`
-    /// (and a second `import { ...GEO_IMPORTS } from "..."` line -- see
-    /// `tables_to_typescript`) into every generated file. If any entry in
-    /// BASE_IMPORTS, SIMPLE_AGGREGATED_IMPORT, LOW_CARDINALITY_IMPORT, or
-    /// GEO_IMPORTS is not actually exported by the library, the
+    /// (and a second `import { ...GEO_IMPORTS } from "..."` line and a third
+    /// `import { tags } from "..."` line -- see `tables_to_typescript`) into every
+    /// generated file. If any entry in
+    /// BASE_IMPORTS, SIMPLE_AGGREGATED_IMPORT, LOW_CARDINALITY_IMPORT,
+    /// GEO_IMPORTS or TAGS_IMPORT is not actually exported by the library, the
     /// generated code fails to typecheck (TS2305) and breaks every
     /// subsequent `check`/`plan`/`migrate` on the pulled project -- which is
     /// exactly how "IngestPipeline" shipped after it was removed from the
@@ -2398,7 +2812,8 @@ export const TaskTable = new OlapTable<Task>("Task", {
         let all_imports = BASE_IMPORTS
             .iter()
             .chain(conditional_imports.iter())
-            .chain(GEO_IMPORTS.iter());
+            .chain(GEO_IMPORTS.iter())
+            .chain(std::iter::once(&TAGS_IMPORT));
 
         let missing: Vec<&str> = all_imports
             .filter(|import| {

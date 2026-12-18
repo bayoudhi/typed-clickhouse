@@ -90,12 +90,6 @@ pub static QUIET_STDOUT: AtomicBool = AtomicBool::new(false);
 /// This is set once at startup based on CLI flags
 pub static SHOW_TIMING: AtomicBool = AtomicBool::new(false);
 
-/// Global flag indicating we're running in dev mode (`typed-clickhouse dev`).
-/// When true, `tspc --watch` is handling TypeScript compilation, so we don't need
-/// to run `ensure_typescript_compiled` ourselves.
-/// This is set once at the start of `start_development_mode`.
-pub static IS_DEV_MODE: AtomicBool = AtomicBool::new(false);
-
 pub const PYTHON_WORKER_WRAPPER_PACKAGE_NAME: &str = "python_worker_wrapper";
 pub const CONSUMPTION_WRAPPER_PACKAGE_NAME: &str = "consumption_wrapper";
 pub const UTILS_WRAPPER_PACKAGE_NAME: &str = "utils";
@@ -104,6 +98,9 @@ pub const PYTHON_MAIN_FILE: &str = "main.py";
 pub const TYPESCRIPT_MAIN_FILE: &str = "index.ts";
 pub const PYTHON_EXTERNAL_FILE: &str = "external_models.py";
 pub const TYPESCRIPT_EXTERNAL_FILE: &str = "externalModels.ts";
+/// The module `typed-clickhouse generate models` writes to `<source dir>/tch.generated.ts`,
+/// as a file next to it imports it: no extension.
+pub const TYPESCRIPT_GENERATED_MODELS_MODULE: &str = "tch.generated";
 
 pub const WORKFLOW_TYPE: &str = "ScriptWorkflow";
 pub const PYTHON_TASK_QUEUE: &str = "python-script-queue";

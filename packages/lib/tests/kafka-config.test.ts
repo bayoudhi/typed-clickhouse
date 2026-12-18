@@ -1,5 +1,14 @@
 import { expect } from "chai";
 import { OlapTable, ClickHouseEngines } from "../src";
+import { testColumn, testTable } from "./helpers/generated";
+
+const columns = [
+  testColumn("event_id", "String"),
+  testColumn("user_id", "String"),
+  testColumn("event_type", "String"),
+  testColumn("amount", "Float64"),
+  testColumn("timestamp", "Float64"),
+];
 
 interface TestEvent {
   event_id: string;
@@ -11,13 +20,17 @@ interface TestEvent {
 
 describe("Kafka Engine Configuration", () => {
   it("should create table with required fields", () => {
-    const table = new OlapTable<TestEvent>("kafka_events", {
-      engine: ClickHouseEngines.Kafka,
-      brokerList: "kafka:9092",
-      topicList: "events",
-      groupName: "events_consumer",
-      format: "JSONEachRow",
-    });
+    const table = new OlapTable<TestEvent>(
+      "kafka_events",
+      {
+        engine: ClickHouseEngines.Kafka,
+        brokerList: "kafka:9092",
+        topicList: "events",
+        groupName: "events_consumer",
+        format: "JSONEachRow",
+      },
+      testTable("kafka_events", columns),
+    );
 
     expect(table.name).to.equal("kafka_events");
     expect((table.config as any).engine).to.equal(ClickHouseEngines.Kafka);
@@ -28,21 +41,25 @@ describe("Kafka Engine Configuration", () => {
   });
 
   it("should create table with settings", () => {
-    const table = new OlapTable<TestEvent>("with_settings", {
-      engine: ClickHouseEngines.Kafka,
-      brokerList: "kafka:9093",
-      topicList: "events",
-      groupName: "consumer",
-      format: "JSONEachRow",
-      settings: {
-        kafka_num_consumers: "2",
-        kafka_skip_broken_messages: "10",
-        kafka_security_protocol: "SASL_SSL",
-        kafka_sasl_mechanism: "SCRAM-SHA-256",
-        kafka_sasl_username: "user",
-        kafka_sasl_password: "pass",
+    const table = new OlapTable<TestEvent>(
+      "with_settings",
+      {
+        engine: ClickHouseEngines.Kafka,
+        brokerList: "kafka:9093",
+        topicList: "events",
+        groupName: "consumer",
+        format: "JSONEachRow",
+        settings: {
+          kafka_num_consumers: "2",
+          kafka_skip_broken_messages: "10",
+          kafka_security_protocol: "SASL_SSL",
+          kafka_sasl_mechanism: "SCRAM-SHA-256",
+          kafka_sasl_username: "user",
+          kafka_sasl_password: "pass",
+        },
       },
-    });
+      testTable("with_settings", columns),
+    );
 
     expect((table.config as any).settings.kafka_num_consumers).to.equal("2");
     expect((table.config as any).settings.kafka_security_protocol).to.equal(

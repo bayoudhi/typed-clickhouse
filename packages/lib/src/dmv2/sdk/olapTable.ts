@@ -1,5 +1,5 @@
-import { IJsonSchemaCollection } from "typia";
 import { TypedBase, TypiaValidators } from "../typedBase";
+import { GeneratedTable, requireGenerated } from "../generated";
 import {
   Column,
   isArrayNestedType,
@@ -9,6 +9,7 @@ import { ClickHouseEngines, Insertable } from "../../dataModels/types";
 import { getInternalRegistry, isClientOnlyMode } from "../internal";
 import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
+import { compileValidators, toInsertableNode } from "../../validation";
 import type {
   ConfigurationRegistry,
   RuntimeClickHouseConfig,
@@ -609,7 +610,7 @@ type KafkaConfig<T> = Omit<
  *   format: "Parquet",
  *   awsAccessKeyId: mooseRuntimeEnv.get("AWS_ACCESS_KEY_ID"),
  *   awsSecretAccessKey: mooseRuntimeEnv.get("AWS_SECRET_ACCESS_KEY")
- * });
+ * }, models.lake_events);
  * ```
  *
  * @remarks
@@ -649,7 +650,7 @@ type IcebergS3Config<T> = Omit<
  *   engine: ClickHouseEngines.Merge,
  *   sourceDatabase: "currentDatabase()",
  *   tablesRegexp: "^events_\\d+$",
- * });
+ * }, models.all_events);
  * ```
  *
  * @remarks
@@ -705,6 +706,11 @@ type EngineConfig<T> =
  */
 export type OlapConfig<T> = EngineConfig<T> | LegacyOlapConfig<T>;
 
+/** The key a table is registered under, and the key of its generated entry. */
+function registryKeyOf(name: string, version: string | undefined): string {
+  return version ? `${name}_${version}` : name;
+}
+
 /**
  * Represents an OLAP (Online Analytical Processing) table, typically corresponding to a ClickHouse table.
  * Provides a typed interface for interacting with the table.
@@ -717,7 +723,7 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
   /** @internal */
   public readonly kind = "OlapTable";
 
-  /** @internal Typia validators for Insertable<T> — used during insert validation */
+  /** @internal Validators for Insertable<T> — used during insert validation */
   private insertValidators?: TypiaValidators<Insertable<T>>;
 
   /** @internal Memoized ClickHouse client for reusing connections across insert calls */
@@ -730,27 +736,15 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
   /**
    * Creates a new OlapTable instance.
    * @param name The name of the table. This name is used for the underlying ClickHouse table.
-   * @param config Optional configuration for the OLAP table.
+   * @param config Configuration for the OLAP table; pass `{}` for the defaults.
+   * @param generated The entry of the generated file's `models` for this table,
+   *   `models["<name>"]` (`models["<name>_<version>"]` for a versioned table).
+   *   Run `typed-clickhouse generate models` to write the file.
    */
-  constructor(name: string, config?: OlapConfig<T>);
-
-  /** @internal **/
   constructor(
     name: string,
     config: OlapConfig<T>,
-    schema: IJsonSchemaCollection.IV3_1,
-    columns: Column[],
-    validators?: TypiaValidators<T>,
-    insertValidators?: TypiaValidators<Insertable<T>>,
-  );
-
-  constructor(
-    name: string,
-    config?: OlapConfig<T>,
-    schema?: IJsonSchemaCollection.IV3_1,
-    columns?: Column[],
-    validators?: TypiaValidators<T>,
-    insertValidators?: TypiaValidators<Insertable<T>>,
+    generated: GeneratedTable<T>,
   ) {
     // Handle legacy configuration by defaulting to MergeTree when no engine is specified
     const resolvedConfig =
@@ -787,13 +781,16 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
       );
     }
 
-    super(name, resolvedConfig, schema, columns, validators);
-    this.insertValidators = insertValidators;
+    const registryKey = registryKeyOf(name, (resolvedConfig as any).version);
+    requireGenerated("OlapTable", registryKey, generated);
+
+    super(name, resolvedConfig, generated);
+    this.insertValidators = compileValidators<Insertable<T>>(
+      toInsertableNode(generated.validation, generated.columns),
+    );
     this.name = name;
 
     const tables = getInternalRegistry().tables;
-    const registryKey =
-      this.config.version ? `${name}_${this.config.version}` : name;
     // In client-only mode (TCH_CLIENT_ONLY=true), allow duplicate registrations
     // to support Next.js HMR which re-executes modules without clearing the registry
     if (!isClientOnlyMode() && tables.has(registryKey)) {
@@ -802,6 +799,28 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
       );
     }
     tables.set(registryKey, this);
+  }
+
+  /**
+   * @internal The target table of a materialized view that was not given one.
+   * It has the view's columns and no validators: nothing inserts into it
+   * through the library, so there is no row type to check records against.
+   */
+  static forMaterializedViewTarget<T>(
+    name: string,
+    config: OlapConfig<T>,
+    columns: readonly Column[],
+  ): OlapTable<T> {
+    const entry: GeneratedTable<T> = {
+      kind: "table",
+      key: registryKeyOf(name, config.version),
+      columns,
+      validation: { kind: "any" },
+    };
+    const table = new OlapTable<T>(name, config, entry);
+    table.validators = undefined;
+    table.insertValidators = undefined;
+    return table;
   }
 
   /** @internal Returns the versioned ClickHouse table name (e.g., "events_1_0_0") */
@@ -909,8 +928,8 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
   }
 
   /**
-   * Validates a single record using typia's comprehensive type checking.
-   * This provides the most accurate validation as it uses the exact TypeScript type information.
+   * Validates a single record with the validators compiled from the table's
+   * generated metadata, which describe its row type exactly.
    *
    * @param record The record to validate
    * @returns Validation result with detailed error information
@@ -920,7 +939,7 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
     data?: T;
     errors?: string[];
   } {
-    // Use injected typia validator if available
+    // The validators compiled from the generated metadata, when the table has them
     if (this.validators?.validate) {
       try {
         const result = this.validators.validate(record);
@@ -939,11 +958,13 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
       }
     }
 
-    throw new Error("No typia validator found");
+    throw new Error(
+      `Table "${this.name}" has no validators: it is a materialized view's target table, which is not validated.`,
+    );
   }
 
   /**
-   * Type guard function using typia's is() function.
+   * Type guard built from the table's generated metadata.
    * Provides compile-time type narrowing for TypeScript.
    *
    * @param record The record to check
@@ -954,12 +975,15 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
       return this.validators.is(record);
     }
 
-    throw new Error("No typia validator found");
+    throw new Error(
+      `Table "${this.name}" has no validators: it is a materialized view's target table, which is not validated.`,
+    );
   }
 
   /**
    * Assert that a record matches type T, throwing detailed errors if not.
-   * Uses typia's assert() function for the most detailed error reporting.
+   * Uses the assert function compiled from the table's generated metadata, for
+   * the most detailed error reporting.
    *
    * @param record The record to assert
    * @returns The validated and typed record
@@ -970,7 +994,9 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
       return this.validators.assert(record);
     }
 
-    throw new Error("No typia validator found");
+    throw new Error(
+      `Table "${this.name}" has no validators: it is a materialized view's target table, which is not validated.`,
+    );
   }
 
   /**
@@ -1031,7 +1057,7 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
 
   /**
    * Validates an array of records with comprehensive error reporting.
-   * Uses the most appropriate validation method available (typia or basic).
+   * Uses the validators compiled from the table's generated metadata.
    *
    * @param data Array of records to validate
    * @returns Detailed validation results
@@ -1050,7 +1076,7 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
       const record = data[i];
 
       try {
-        // Fast path: use typia's is() function first for type checking
+        // Fast path: the compiled is() check first
         if (this.isValidRecord(record)) {
           valid.push(this.mapToClickhouseRecord(record));
         } else {
@@ -1598,8 +1624,8 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
    * - Optimized ClickHouse settings for large datasets
    * - Reduced memory allocations and object creation
    *
-   * Uses advanced typia validation when available for comprehensive type checking,
-   * with fallback to basic validation for compatibility.
+   * Validates each record with the validators compiled from the table's generated
+   * metadata, for comprehensive type checking.
    *
    * The ClickHouse client is memoized and reused across multiple insert calls for better performance.
    * If the configuration changes, a new client will be automatically created.
@@ -1613,10 +1639,10 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
    *
    * @example
    * ```typescript
-   * // Create an OlapTable instance (typia validators auto-injected)
-   * const userTable = new OlapTable<User>('users');
+   * // Create an OlapTable instance (`models` is the generated file's export)
+   * const userTable = new OlapTable<User>('users', {}, models.users);
    *
-   * // Insert with comprehensive typia validation
+   * // Insert with comprehensive validation
    * const result1 = await userTable.insert([
    *   { id: 1, name: 'John', email: 'john@example.com' },
    *   { id: 2, name: 'Jane', email: 'jane@example.com' }
@@ -1636,7 +1662,7 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
    * const result4 = await userTable.insert(mixedData, {
    *   strategy: 'isolate',
    *   allowErrorsRatio: 0.1,
-   *   validate: true  // Use typia validation (default)
+   *   validate: true  // Validate each record (default)
    * });
    *
    * // Optional: Clean up connection when completely done
@@ -1723,5 +1749,5 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
 
   // Note: Static factory methods (withS3Queue, withReplacingMergeTree, withMergeTree)
   // were removed in ENG-856. Use direct configuration instead, e.g.:
-  // new OlapTable(name, { engine: ClickHouseEngines.ReplacingMergeTree, orderByFields: ["id"], ver: "updated_at" })
+  // new OlapTable(name, { engine: ClickHouseEngines.ReplacingMergeTree, orderByFields: ["id"], ver: "updated_at" }, models[name])
 }

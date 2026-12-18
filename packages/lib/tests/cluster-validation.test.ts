@@ -1,44 +1,18 @@
 import { expect } from "chai";
 import { OlapTable, ClickHouseEngines } from "../src/index";
-import type { IJsonSchemaCollection } from "typia";
-import { Column } from "../src/dataModels/dataModelTypes";
+import { testColumn, testTable } from "./helpers/generated";
 
 interface TestModel {
   id: string;
   value: number;
 }
 
-// Mock schema and columns for testing
-const createMockSchema = (): IJsonSchemaCollection.IV3_1 => ({
-  version: "3.1",
-  components: { schemas: {} },
-  schemas: [{ type: "object", properties: {} }],
-});
+// Columns for the generated entry; the tests below are about the config
+const columns = [testColumn("id", "String"), testColumn("value", "String")];
 
-const createMockColumns = (fields: string[]): Column[] =>
-  fields.map((field) => ({
-    name: field as any,
-    data_type: "String" as any,
-    required: true,
-    unique: false,
-    primary_key: false,
-    default: null,
-    ttl: null,
-    codec: null,
-    materialized: null,
-    alias: null,
-    annotations: [],
-    comment: null,
-  }));
-
-// Helper function to create OlapTable with mock schema for testing
+// Helper function to create OlapTable with a generated entry for testing
 const createTestOlapTable = <T>(name: string, config: any) => {
-  return new OlapTable<T>(
-    name,
-    config,
-    createMockSchema(),
-    createMockColumns(["id", "value"]),
-  );
+  return new OlapTable<T>(name, config, testTable<T>(name, columns));
 };
 
 describe("OlapTable Cluster Validation", () => {

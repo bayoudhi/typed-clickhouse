@@ -6,15 +6,19 @@ import { expect } from "chai";
 import {
   OlapTable,
   SqlResource,
-  WebApp,
   getTables,
   getTable,
   getSqlResources,
   getSqlResource,
-  getWebApps,
-  getWebApp,
 } from "../src/dmv2/index";
-import { getInternalRegistry } from "../src/dmv2/internal";
+import { getInternalRegistry, toInfraMap } from "../src/dmv2/internal";
+import { testColumn, testTable } from "./helpers/generated";
+
+const idValueColumns = [
+  testColumn("id", "String"),
+  testColumn("value", "Float64"),
+];
+const idColumns = [testColumn("id", "String")];
 
 describe("Registry Functions", () => {
   beforeEach(() => {
@@ -22,7 +26,6 @@ describe("Registry Functions", () => {
     const registry = getInternalRegistry();
     registry.tables.clear();
     registry.sqlResources.clear();
-    registry.webApps.clear();
   });
 
   describe("Tables", () => {
@@ -32,9 +35,13 @@ describe("Registry Functions", () => {
         value: number;
       }
 
-      const table = new OlapTable<TestData>("TestTable", {
-        orderByFields: ["id"],
-      });
+      const table = new OlapTable<TestData>(
+        "TestTable",
+        {
+          orderByFields: ["id"],
+        },
+        testTable("TestTable", idValueColumns),
+      );
 
       const tables = getTables();
       expect(tables.size).to.equal(1);
@@ -56,7 +63,11 @@ describe("Registry Functions", () => {
         id: string;
       }
 
-      const table = new OlapTable<TestData>("TestTable");
+      const table = new OlapTable<TestData>(
+        "TestTable",
+        {},
+        testTable("TestTable", idColumns),
+      );
       const resource = new SqlResource(
         "TestResource",
         ["CREATE VIEW test AS SELECT * FROM TestTable"],
@@ -80,24 +91,33 @@ describe("Registry Functions", () => {
     });
   });
 
-  describe("WebApps", () => {
-    it("should register and retrieve web apps", () => {
-      const handler = async () => {};
-      const app = new WebApp("TestApp", handler, {
-        mountPath: "/test",
-      });
+  describe("WebApp removal", () => {
+    it("serializes webApps as an empty object, so the infrastructure map keeps its shape", () => {
+      new OlapTable<{ id: string }>(
+        "TestTable",
+        {},
+        testTable("TestTable", idColumns),
+      );
 
-      const apps = getWebApps();
-      expect(apps.size).to.equal(1);
-      expect(apps.get("TestApp")).to.equal(app);
+      const infraMap = toInfraMap(getInternalRegistry());
 
-      const retrieved = getWebApp("TestApp");
-      expect(retrieved).to.equal(app);
-      expect(retrieved?.name).to.equal("TestApp");
+      expect(Object.keys(infraMap.tables)).to.deep.equal(["TestTable"]);
+      expect(infraMap.webApps).to.deep.equal({});
     });
 
-    it("should return undefined for non-existent web app", () => {
-      expect(getWebApp("NonExistent")).to.be.undefined;
+    it("does not export WebApp, getWebApp or getWebApps from the serverless entry", () => {
+      // The built entry is what a consumer gets: tsup --no-dts runs before this suite.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const serverless = require("../dist/serverless") as Record<
+        string,
+        unknown
+      >;
+
+      const webAppExports = Object.keys(serverless).filter((key) =>
+        ["WebApp", "getWebApp", "getWebApps"].includes(key),
+      );
+
+      expect(webAppExports).to.deep.equal([]);
     });
   });
 });

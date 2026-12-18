@@ -2326,7 +2326,7 @@ impl InfrastructureMap {
         resolve_credentials: bool,
     ) -> anyhow::Result<Self> {
         // Ensure TypeScript is compiled before loading infrastructure.
-        // This runs tch-tspc to compile.
+        // This runs tch-build: it generates tch.generated.ts, then compiles.
         ensure_typescript_compiled(project)
             .context("Failed to compile TypeScript before loading infrastructure")?;
 

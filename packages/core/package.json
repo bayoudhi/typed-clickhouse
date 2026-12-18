@@ -1,7 +1,7 @@
 {
   "name": "@typed-clickhouse/core",
   "version": "0.1.0",
-  "description": "Type-safe, code-first ClickHouse schema, migrations and query layer for TypeScript. Declare tables and views as types (OlapTable, View, MaterializedView) and a compiler plugin derives the ClickHouse schema at build time. No native dependencies, so it also runs on AWS Lambda and edge runtimes.",
+  "description": "Type-safe, code-first ClickHouse schema, migrations and query layer for TypeScript. Declare tables and views as types (OlapTable, View, MaterializedView) and a generator derives the ClickHouse schema from them. No native dependencies, so it also runs on AWS Lambda and edge runtimes.",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
@@ -15,14 +15,9 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       }
-    },
-    "./compilerPlugin": {
-      "require": "./dist/compilerPlugin.js"
-    },
-    "./dist/compilerPlugin.js": "./dist/compilerPlugin.js"
+    }
   },
   "bin": {
-    "tch-tspc": "./dist/tch-tspc.js",
     "tch-runner": "./dist/tch-runner.js"
   },
   "files": [
@@ -57,8 +52,6 @@
     "ddl",
     "materialized-view",
     "orm",
-    "typia",
-    "compiler-plugin",
     "data-engineering",
     "serverless",
     "lambda",
@@ -79,20 +72,9 @@
     "@types/node": "20.12.13",
     "mocha": "^10.2.0",
     "ts-node": "^10.9.1",
-    "ts-patch": "^3.3.0",
     "tsup": "^8.4.0",
     "typescript": "~5.9.2",
     "zod": "^3.0.0"
-  },
-  "peerDependencies": {
-    "ts-patch": "^3.3.0",
-    "typescript": ">=5.6 <5.10",
-    "typia": "^9.6.1"
-  },
-  "peerDependenciesMeta": {
-    "typia": {
-      "optional": true
-    }
   },
   "engines": {
     "node": ">=20.0.0"

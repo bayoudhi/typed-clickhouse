@@ -10,7 +10,7 @@ import { runExportSerializer } from "./moduleExportSerializer";
 import { Command } from "commander";
 
 // Injected at build time by tsup `define`. Must equal the CLI version —
-// apps/cli/src/framework/typescript/bin.rs:53 compares them with
+// apps/cli/src/framework/typescript/bin.rs:55 compares them with
 // strict equality.
 declare const __TCH_VERSION__: string;
 const packageJson = { version: __TCH_VERSION__ };

@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "fs";
+import { spawnSync } from "child_process";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 
 const pkg = JSON.parse(
@@ -11,8 +19,86 @@ test("is published under the @typed-clickhouse scope", () => {
   assert.equal(pkg.name, "@typed-clickhouse/cli");
 });
 
-test("exposes a single typed-clickhouse bin", () => {
-  assert.deepEqual(pkg.bin, { "typed-clickhouse": "dist/index.js" });
+test("exposes the typed-clickhouse bin and the generator's two", () => {
+  assert.deepEqual(pkg.bin, {
+    "typed-clickhouse": "dist/index.js",
+    "tch-generate": "dist/tch-generate.js",
+    "tch-build": "dist/tch-build.js",
+  });
+});
+
+test("depends on TypeScript 7.1 for the generator and the bundled compile", () => {
+  assert.equal(pkg.dependencies.typescript, "^7.1.2");
+  assert.equal(pkg.devDependencies.typescript, undefined);
+  // typescript@7 is an ES module, which the CommonJS bundles require():
+  // Node does that unflagged from 20.19 on 20, and from 22.12.
+  assert.equal(pkg.engines.node, "^20.19.0 || >=22.12.0");
+});
+
+// A script for --require that makes Node report 20.18.2, and fails any
+// require of typescript: a program that loads TypeScript before it checks the
+// version crashes on it.
+const OLD_NODE_PRELOAD = `
+Object.defineProperty(process.versions, "node", { value: "20.18.2" });
+const Module = require("node:module");
+const resolve = Module._resolveFilename;
+Module._resolveFilename = function (request, ...rest) {
+  if (request === "typescript" || request.startsWith("typescript/")) {
+    throw new Error("required " + request);
+  }
+  return resolve.call(this, request, ...rest);
+};
+`;
+
+for (const program of ["index", "tch-generate", "tch-build"]) {
+  test(`dist/${program}.js refuses an older Node before it loads anything, and exits 2`, () => {
+    const file = join(import.meta.dirname, "..", "dist", `${program}.js`);
+    assert.ok(existsSync(file), `${file} is missing: run pnpm build first`);
+    const dir = mkdtempSync(join(tmpdir(), "tch-old-node-"));
+    try {
+      writeFileSync(join(dir, "old-node.cjs"), OLD_NODE_PRELOAD);
+      const result = spawnSync(
+        process.execPath,
+        ["--require", join(dir, "old-node.cjs"), file, "--help"],
+        { cwd: dir, encoding: "utf8" },
+      );
+      assert.equal(
+        result.stderr,
+        "typed-clickhouse needs Node.js 20.19 or later (or 22.12 or later), found 20.18.2\n",
+      );
+      assert.equal(result.stdout, "");
+      assert.equal(result.status, 2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("hands the binary the node and the two programs it runs", () => {
+  const src = readFileSync(join(import.meta.dirname, "index.ts"), "utf-8");
+  assert.ok(src.includes("TCH_NODE: process.execPath"));
+  assert.ok(
+    src.includes('TCH_GENERATE_BIN: path.join(__dirname, "tch-generate.js")'),
+  );
+  assert.ok(
+    src.includes('TCH_BUILD_BIN: path.join(__dirname, "tch-build.js")'),
+  );
+});
+
+test("bundles tch-generate and tch-build next to the wrapper", () => {
+  const config = readFileSync(
+    join(import.meta.dirname, "..", "tsup.config.ts"),
+    "utf-8",
+  );
+  assert.ok(config.includes('index: "src/index.ts"'));
+  assert.ok(config.includes('"tch-generate": '));
+  assert.ok(config.includes('"tch-build": '));
+  assert.ok(config.includes('external: ["typescript"]'));
+  assert.ok(
+    config.includes(
+      'noExternal: ["@typed-clickhouse/generator", "@typed-clickhouse/lib"]',
+    ),
+  );
 });
 
 // The platform packages are injected by release-cli.sh at publish time rather

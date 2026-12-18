@@ -1,4 +1,3 @@
-import ts from "typescript";
 import { IdentifierBrandedString } from "../sqlHelpers";
 
 type EnumValues =
@@ -45,64 +44,13 @@ export interface DataModel {
   name: string;
 }
 
-export class UnknownType extends Error {
-  t: ts.Type;
-  fieldName: string;
-  typeName: string;
-  constructor(t: ts.Type, fieldName: string, typeName: string) {
-    super();
-    this.t = t;
-    this.fieldName = fieldName;
-    this.typeName = typeName;
-  }
-}
-
-export class NullType extends Error {
-  fieldName: string;
-  typeName: string;
-  constructor(fieldName: string, typeName: string) {
-    super();
-    this.fieldName = fieldName;
-    this.typeName = typeName;
-  }
-}
-
-export class UnsupportedEnum extends Error {
-  enumName: string;
-  constructor(enumName: string) {
-    super();
-    this.enumName = enumName;
-  }
-}
-
-export class UnsupportedFeature extends Error {
-  featureName: string;
-  constructor(featureName: string) {
-    super();
-    this.featureName = featureName;
-  }
-}
-
-export class IndexType extends Error {
-  typeName: string;
-  indexSignatures: string[];
-
-  constructor(typeName: string, indexSignatures: string[]) {
-    const explanation =
-      "Index signatures (e.g. [key: string]: value) are not supported in data models.";
-
-    const suggestion =
-      "Consider splitting this into separate types or using a single Record<K, V> type.";
-
-    const signatures = `Found index signatures: ${indexSignatures.join(", ")}`;
-
-    super(
-      `${explanation}\n\nType: ${typeName}\n\n${signatures}\n\nSuggestion: ${suggestion}`,
-    );
-
-    this.typeName = typeName;
-    this.indexSignatures = indexSignatures;
-  }
+/**
+ * The `aggregationFunction` annotation of a column: what the generator writes
+ * for an `AggregateFunction(...)` column, and `sqlHelpers` reads back.
+ */
+export interface AggregationFunction {
+  functionName: string;
+  argumentTypes: DataType[];
 }
 
 /**

@@ -32,6 +32,52 @@ describe("packaging", () => {
     }
   });
 
+  // The generated metadata replaces the compiler plugin: validators are built
+  // at run time, so neither the compiler nor typia is needed to use core.
+  it("depends on none of typescript, typia and ts-patch", () => {
+    for (const field of ["dependencies", "peerDependencies"]) {
+      const declared = Object.keys(pkg[field] ?? {});
+      assert.deepEqual(
+        declared.filter((d) => ["typescript", "typia", "ts-patch"].includes(d)),
+        [],
+        `${field} lists a package core must not need`,
+      );
+    }
+  });
+
+  // `typescript` stays a devDependency on purpose: tsup emits core's
+  // declarations with it and ts-node runs these tests with it. Without the
+  // entry pnpm resolves both against the generator's TypeScript 7, which has
+  // neither a classic API nor a ts-node that can use it.
+  it("builds with neither typia nor ts-patch", () => {
+    const declared = Object.keys(pkg.devDependencies ?? {});
+    assert.deepEqual(
+      declared.filter((d) => ["typia", "ts-patch"].includes(d)),
+      [],
+    );
+  });
+
+  it("does not load typia from the main entry", () => {
+    for (const file of ["index.js", "index.mjs"]) {
+      const source = readFileSync(join(root, "dist", file), "utf-8");
+      // A failed doesNotMatch would print the whole bundle: say which file.
+      assert.ok(
+        !/(?:require\(|from )"typia[^"]*"/.test(source),
+        `dist/${file} loads typia`,
+      );
+    }
+  });
+
+  it("declares no typia import in its published types", () => {
+    for (const file of ["index.d.ts", "index.d.mts"]) {
+      const source = readFileSync(join(root, "dist", file), "utf-8");
+      assert.ok(
+        !/["']typia(\/[^"']*)?["']/.test(source),
+        `dist/${file} imports typia`,
+      );
+    }
+  });
+
   it("is published as @typed-clickhouse/core", () => {
     assert.equal(pkg.name, "@typed-clickhouse/core");
   });
@@ -41,7 +87,7 @@ describe("packaging", () => {
   });
 
   it("ships the tch-prefixed bins", () => {
-    assert.deepEqual(Object.keys(pkg.bin).sort(), ["tch-runner", "tch-tspc"]);
+    assert.deepEqual(Object.keys(pkg.bin).sort(), ["tch-runner"]);
   });
 
   it("has no @bayoudhi dependency of any kind", () => {
@@ -104,7 +150,14 @@ describe("build config", () => {
   });
 
   it("inlines the workspace library", () => {
-    assert.ok(cfg.includes('noExternal: ["@typed-clickhouse/lib"]'));
+    // The library entry and tch-runner each inline it, alongside one more
+    // package that must be bundled or dropped.
+    assert.ok(cfg.includes('noExternal: ["@typed-clickhouse/lib",'));
+  });
+
+  it("no longer works around the typescript import or lists typia", () => {
+    assert.ok(!cfg.includes("dropUnusedTypescriptImport"));
+    assert.ok(!cfg.includes("typia"));
   });
 
   it("no longer stubs native modules", () => {
@@ -113,31 +166,5 @@ describe("build config", () => {
 
   it("injects the version for tch-runner print-version", () => {
     assert.ok(cfg.includes("__TCH_VERSION__"));
-  });
-});
-
-describe("built compiler plugin path resolution", () => {
-  // packages/lib/src/compiler-config.ts resolves the compiler
-  // plugin's tsconfig path via `require.resolve("@typed-clickhouse/
-  // core/dist/compilerPlugin.js")`, falling back to the bare specifier
-  // if resolution throws. the library's OWN test suite
-  // (tests/sourcePatches.test.ts) only ever exercises the catch branch: that
-  // package has no dependency on @typed-clickhouse/core, so require.resolve
-  // always throws there, and asserting "not a hardcoded ./node_modules/
-  // path" passes identically whether resolution succeeds or always fails.
-  //
-  // This package (@typed-clickhouse/core) IS the thing being resolved, and
-  // this test file lives inside its own package tree, so Node's
-  // self-reference resolution (package.json "name" + "exports") can actually
-  // succeed here — exercising the success path the other test cannot reach,
-  // and proving the built dist/compilerPlugin.js is what gets resolved
-  // rather than silently falling back to the unresolvable bare specifier.
-  it("resolves to a real file in dist/, not the bare-specifier fallback", () => {
-    const bareSpecifier = "@typed-clickhouse/core/dist/compilerPlugin.js";
-    const resolved = require.resolve(bareSpecifier);
-
-    assert.notEqual(resolved, bareSpecifier);
-    assert.ok(existsSync(resolved), `expected ${resolved} to exist`);
-    assert.equal(resolved, join(root, "dist", "compilerPlugin.js"));
   });
 });

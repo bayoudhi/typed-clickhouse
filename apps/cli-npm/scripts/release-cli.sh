@@ -33,8 +33,17 @@ done
 cd ../..
 
 # # This is run twice since the change the value of the dependencies in the previous step
-pnpm install --filter "@typed-clickhouse/cli" --no-frozen-lockfile # requires optional dependencies to be present in the registry
-pnpm build --filter @typed-clickhouse/cli
+# The trailing `...` also installs what the wrapper is built from: the generator
+# and lib, whose code tsup bundles into dist/tch-generate.js and dist/tch-build.js.
+pnpm install --filter "@typed-clickhouse/cli..." --no-frozen-lockfile # requires optional dependencies to be present in the registry
+
+# The bundles take lib from its dist/, so build it first. --no-dts: only the
+# JavaScript is bundled, and emitting the declarations OOMs the runner. The
+# generator has no build of its own: its source is bundled straight into the
+# two bins. `pnpm --filter` runs one package's script, so turbo does not pull
+# lib's declaration build in through `dependsOn: ["^build"]`.
+pnpm --filter @typed-clickhouse/lib exec tsup --no-dts
+pnpm --filter @typed-clickhouse/cli build
 
 cd apps/cli-npm
 # NPM_TAG is derived once in the release workflow's `version` job:

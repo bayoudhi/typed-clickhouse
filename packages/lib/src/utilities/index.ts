@@ -1,4 +1,4 @@
-import { IsTuple } from "typia/lib/typings/IsTuple";
+import type { IsTuple } from "./isTuple";
 
 export * from "./dataParser";
 

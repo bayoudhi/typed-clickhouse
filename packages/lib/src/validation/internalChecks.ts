@@ -1,0 +1,186 @@
+/**
+ * The checks the validation tree refers to by name (`InternalCheckName`).
+ *
+ * Ported from typia 9.7.2 (`lib/internal/_is*.js`, MIT, Copyright (c) 2022
+ * Jeongho Nam; see THIRD-PARTY-NOTICES.md). Every regular expression and
+ * range is copied unchanged, because the 0.4.0 validators must give the same
+ * verdict as the typia ones did on every value: the parity corpus under
+ * tests/parity pins the quirks (a regex-only `date` accepts `2026-02-30`, the
+ * 64-bit bounds are compared as doubles, ...). Do not tidy them.
+ */
+
+/* eslint-disable no-useless-escape, no-control-regex */
+
+import type { InternalCheckName } from "./ir";
+
+const FORMAT_BYTE =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/gm;
+const FORMAT_DATE = /^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
+const FORMAT_DATE_TIME =
+  /^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])(T|\s)([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$/i;
+const FORMAT_DURATION =
+  /^P(?!$)((\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?|(\d+W)?)$/;
+const FORMAT_EMAIL =
+  /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
+const FORMAT_HOSTNAME =
+  /^(?=.{1,253}\.?$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[-0-9a-z]{0,61}[0-9a-z])?)*\.?$/i;
+const FORMAT_IDN_EMAIL =
+  /^(([^<>()[\]\.,;:\s@\"]+(\.[^<>()[\]\.,;:\s@\"]+)*)|(\".+\"))@(([^<>()[\]\.,;:\s@\"]+\.)+[^<>()[\]\.,;:\s@\"]{2,})$/i;
+const FORMAT_IDN_HOSTNAME =
+  /^([a-z0-9\u00a1-\uffff0-9]+(-[a-z0-9\u00a1-\uffff0-9]+)*\.)+[a-z\u00a1-\uffff]{2,}$/i;
+const FORMAT_IPV4 =
+  /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+const FORMAT_IPV6 =
+  /^((([0-9a-f]{1,4}:){7}([0-9a-f]{1,4}|:))|(([0-9a-f]{1,4}:){6}(:[0-9a-f]{1,4}|((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(([0-9a-f]{1,4}:){5}(((:[0-9a-f]{1,4}){1,2})|:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(([0-9a-f]{1,4}:){4}(((:[0-9a-f]{1,4}){1,3})|((:[0-9a-f]{1,4})?:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9a-f]{1,4}:){3}(((:[0-9a-f]{1,4}){1,4})|((:[0-9a-f]{1,4}){0,2}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9a-f]{1,4}:){2}(((:[0-9a-f]{1,4}){1,5})|((:[0-9a-f]{1,4}){0,3}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9a-f]{1,4}:){1}(((:[0-9a-f]{1,4}){1,6})|((:[0-9a-f]{1,4}){0,4}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(:(((:[0-9a-f]{1,4}){1,7})|((:[0-9a-f]{1,4}){0,5}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:)))$/i;
+const FORMAT_IRI = /^[A-Za-z][\d+-.A-Za-z]*:[^\u0000-\u0020"<>\\^`{|}]*$/u;
+const FORMAT_IRI_REFERENCE =
+  /^[A-Za-z][\d+-.A-Za-z]*:[^\u0000-\u0020"<>\\^`{|}]*$/u;
+const FORMAT_JSON_POINTER = /^(?:\/(?:[^~/]|~0|~1)*)*$/;
+const FORMAT_RELATIVE_JSON_POINTER =
+  /^(?:0|[1-9][0-9]*)(?:#|(?:\/(?:[^~/]|~0|~1)*)*)$/;
+const FORMAT_TIME =
+  /^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$/i;
+const FORMAT_URI_REFERENCE =
+  /^(?:[a-z][a-z0-9+\-.]*:)?(?:\/?\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:){0,1}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?))|(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)|[Vv][0-9a-f]+\.[a-z0-9\-._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|(?:[a-z0-9\-._~!$&'"()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})*)*)?(?:\?(?:[a-z0-9\-._~!$&'"()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[a-z0-9\-._~!$&'"()*+,;=:@/?]|%[0-9a-f]{2})*)?$/i;
+const FORMAT_URI_TEMPLATE =
+  /^(?:(?:[^\x00-\x20"'<>%\\^`{|}]|%[0-9a-f]{2})|\{[+#./;?&=,!@|]?(?:[a-z0-9_]|%[0-9a-f]{2})+(?::[1-9][0-9]{0,3}|\*)?(?:,(?:[a-z0-9_]|%[0-9a-f]{2})+(?::[1-9][0-9]{0,3}|\*)?)*\})*$/i;
+const FORMAT_URL =
+  /^(?:https?|ftp):\/\/(?:\S+(?::\S*)?@)?(?:(?!(?:10|127)(?:\.\d{1,3}){3})(?!(?:169\.254|192\.168)(?:\.\d{1,3}){2})(?!172\.(?:1[6-9]|2\d|3[0-1])(?:\.\d{1,3}){2})(?:[1-9]\d?|1\d\d|2[01]\d|22[0-3])(?:\.(?:1?\d{1,2}|2[0-4]\d|25[0-5])){2}(?:\.(?:[1-9]\d?|1\d\d|2[0-4]\d|25[0-4]))|(?:(?:[a-z0-9\u{00a1}-\u{ffff}]+-)*[a-z0-9\u{00a1}-\u{ffff}]+)(?:\.(?:[a-z0-9\u{00a1}-\u{ffff}]+-)*[a-z0-9\u{00a1}-\u{ffff}]+)*(?:\.(?:[a-z\u{00a1}-\u{ffff}]{2,})))(?::\d{2,5})?(?:\/[^\s]*)?$/iu;
+const FORMAT_UUID =
+  /^(?:urn:uuid:)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const FORMAT_URI_NOT_FRAGMENT = /\/|:/;
+const FORMAT_URI =
+  /^(?:[a-z][a-z0-9+\-.]*:)(?:\/?\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:){0,1}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?))|(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)|[Vv][0-9a-f]+\.[a-z0-9\-._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|(?:[a-z0-9\-._~!$&'()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)(?:\?(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?$/i;
+
+const isFormatByte = (str: unknown): boolean => {
+  // The pattern has the g flag, so it carries state between calls
+  FORMAT_BYTE.lastIndex = 0;
+  return FORMAT_BYTE.test(str as string);
+};
+
+const isFormatDate = (str: unknown): boolean => FORMAT_DATE.test(str as string);
+
+const isFormatDateTime = (str: unknown): boolean =>
+  FORMAT_DATE_TIME.test(str as string);
+
+const isFormatDuration = (str: unknown): boolean =>
+  FORMAT_DURATION.test(str as string);
+
+const isFormatEmail = (str: unknown): boolean =>
+  FORMAT_EMAIL.test(str as string);
+
+const isFormatHostname = (str: unknown): boolean =>
+  FORMAT_HOSTNAME.test(str as string);
+
+const isFormatIdnEmail = (str: unknown): boolean =>
+  FORMAT_IDN_EMAIL.test(str as string);
+
+const isFormatIdnHostname = (str: unknown): boolean =>
+  FORMAT_IDN_HOSTNAME.test(str as string);
+
+const isFormatIpv4 = (str: unknown): boolean => FORMAT_IPV4.test(str as string);
+
+const isFormatIpv6 = (str: unknown): boolean => FORMAT_IPV6.test(str as string);
+
+const isFormatIri = (str: unknown): boolean => FORMAT_IRI.test(str as string);
+
+const isFormatIriReference = (str: unknown): boolean =>
+  FORMAT_IRI_REFERENCE.test(str as string);
+
+const isFormatJsonPointer = (str: unknown): boolean =>
+  FORMAT_JSON_POINTER.test(str as string);
+
+const isFormatPassword = (): boolean => true;
+
+const isFormatRegex = (str: unknown): boolean => {
+  try {
+    new RegExp(str as string);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const isFormatRelativeJsonPointer = (str: unknown): boolean =>
+  FORMAT_RELATIVE_JSON_POINTER.test(str as string);
+
+const isFormatTime = (str: unknown): boolean => FORMAT_TIME.test(str as string);
+
+const isFormatUri = (str: unknown): boolean =>
+  FORMAT_URI_NOT_FRAGMENT.test(str as string) && FORMAT_URI.test(str as string);
+
+const isFormatUriReference = (str: unknown): boolean =>
+  FORMAT_URI_REFERENCE.test(str as string);
+
+const isFormatUriTemplate = (str: unknown): boolean =>
+  FORMAT_URI_TEMPLATE.test(str as string);
+
+const isFormatUrl = (str: unknown): boolean => FORMAT_URL.test(str as string);
+
+const isFormatUuid = (str: unknown): boolean => FORMAT_UUID.test(str as string);
+
+const FLOAT_MINIMUM = -1.175494351e38;
+const FLOAT_MAXIMUM = 3.4028235e38;
+const isTypeFloat = (value: unknown): boolean =>
+  FLOAT_MINIMUM <= (value as number) && (value as number) <= FLOAT_MAXIMUM;
+
+const INT32_MINIMUM = -Math.pow(2, 31);
+const INT32_MAXIMUM = Math.pow(2, 31) - 1;
+const isTypeInt32 = (value: unknown): boolean =>
+  Math.floor(value as number) === value &&
+  INT32_MINIMUM <= (value as number) &&
+  (value as number) <= INT32_MAXIMUM;
+
+const INT64_MINIMUM = -Math.pow(2, 63);
+const INT64_MAXIMUM = Math.pow(2, 63) - 1;
+const isTypeInt64 = (value: unknown): boolean =>
+  Math.floor(value as number) === value &&
+  INT64_MINIMUM <= (value as number) &&
+  (value as number) <= INT64_MAXIMUM;
+
+const UINT32_MINIMUM = 0;
+const UINT32_MAXIMUM = Math.pow(2, 32) - 1;
+const isTypeUint32 = (value: unknown): boolean =>
+  Math.floor(value as number) === value &&
+  UINT32_MINIMUM <= (value as number) &&
+  (value as number) <= UINT32_MAXIMUM;
+
+const UINT64_MINIMUM = 0;
+const UINT64_MAXIMUM = Math.pow(2, 64) - 1;
+const isTypeUint64 = (value: unknown): boolean =>
+  Math.floor(value as number) === value &&
+  UINT64_MINIMUM <= (value as number) &&
+  (value as number) <= UINT64_MAXIMUM;
+
+/** Each check takes the already type-checked value (a string or a number). */
+export const INTERNAL_CHECKS: Readonly<
+  Record<InternalCheckName, (input: unknown) => boolean>
+> = {
+  isFormatByte,
+  isFormatDate,
+  isFormatDateTime,
+  isFormatDuration,
+  isFormatEmail,
+  isFormatHostname,
+  isFormatIdnEmail,
+  isFormatIdnHostname,
+  isFormatIpv4,
+  isFormatIpv6,
+  isFormatIri,
+  isFormatIriReference,
+  isFormatJsonPointer,
+  isFormatPassword,
+  isFormatRegex,
+  isFormatRelativeJsonPointer,
+  isFormatTime,
+  isFormatUri,
+  isFormatUriReference,
+  isFormatUriTemplate,
+  isFormatUrl,
+  isFormatUuid,
+  isTypeFloat,
+  isTypeInt32,
+  isTypeInt64,
+  isTypeUint32,
+  isTypeUint64,
+};

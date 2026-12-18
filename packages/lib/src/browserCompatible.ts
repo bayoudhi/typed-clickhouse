@@ -9,23 +9,18 @@ export {
   OlapTable,
   OlapConfig,
   S3QueueTableSettings,
+  TypeGuardError,
   SqlResource,
   View,
   MaterializedView,
   SelectRowPolicy,
   SelectRowPolicyConfig,
   LifeCycle,
-  WebApp,
-  WebAppConfig,
-  WebAppHandler,
-  FrameworkApp,
   // Registry functions
   getTables,
   getTable,
   getSqlResources,
   getSqlResource,
-  getWebApps,
-  getWebApp,
   getView,
   getViews,
   getMaterializedView,
@@ -33,6 +28,12 @@ export {
   getSelectRowPolicies,
   getSelectRowPolicy,
 } from "./dmv2";
+
+// What the generated file uses: the entries it builds tables and views from,
+// the tree that describes a row type's validators, and the error a table or
+// view throws when it is not given its own entry.
+export type { GeneratedTable, GeneratedView, ValidationNode } from "./dmv2";
+export { GeneratedMetadataError } from "./dmv2";
 
 export {
   ClickHousePrecision,
@@ -69,6 +70,10 @@ export {
   Decimal,
 } from "./dataModels/types";
 export type { Insertable } from "./dataModels/types";
+
+// The tags a model puts on a field (`string & tags.Format<"uuid">`). A type-only
+// namespace: it adds nothing to the runtime exports.
+export type { tags } from "./dataModels/tags";
 
 export type { ApiUtil, ConsumptionUtil } from "./consumption-apis/helpers";
 

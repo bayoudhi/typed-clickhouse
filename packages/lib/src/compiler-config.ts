@@ -2,54 +2,13 @@ import { existsSync, readFileSync } from "fs";
 import path from "path";
 
 /**
- * Shared TypeScript compiler configuration for projects.
- * Used by both tch-runner.ts (runtime) and tch-tspc.ts (pre-compilation).
+ * Where a project's source and compiled output live, and which module system
+ * it uses. Read at runtime by tch-runner.ts and by the generator
+ * (packages/generator), which also owns the options it compiles with.
  *
- * the library now always uses pre-compiled JavaScript - no ts-node fallback.
+ * The library always runs pre-compiled JavaScript: there is no ts-node
+ * fallback.
  */
-
-/**
- * Resolve the compiler plugin's absolute path rather than hardcoding a
- * `./node_modules/...` string, so this works under pnpm's strict hoisting
- * and in monorepos where node_modules is not adjacent to cwd.
- *
- * This module is bundled into @typed-clickhouse/core's own dist
- * output, so in a real install `require.resolve` succeeds via Node's
- * package self-reference (the package's `exports` map includes this path).
- * It intentionally does NOT resolve when this source is loaded directly
- * from @typed-clickhouse/lib (e.g. this package's own test suite) because
- * @typed-clickhouse/core is not, and must not become, a dependency of
- * @typed-clickhouse/lib - that would invert the build's dependency direction. The
- * bare-specifier fallback keeps that case from throwing at import time.
- */
-function resolveCompilerPluginTransform(): string {
-  try {
-    return require.resolve("@typed-clickhouse/core/dist/compilerPlugin.js");
-  } catch {
-    return "@typed-clickhouse/core/dist/compilerPlugin.js";
-  }
-}
-
-export const TCH_COMPILER_PLUGINS = [
-  {
-    transform: resolveCompilerPluginTransform(),
-  },
-  {
-    // Keep typia plugin for users who use typia directly (not through library resources)
-    transform: "typia/lib/transform",
-  },
-] as const;
-
-// Options required for tch compilation
-// Note: We only set what's absolutely necessary to avoid conflicts with user projects
-export const TCH_COMPILER_OPTIONS = {
-  experimentalDecorators: true,
-  esModuleInterop: true,
-  // Disable strict module syntax checking to avoid dual-package type conflicts
-  // This prevents errors where the same type imported with different resolution
-  // modes (CJS vs ESM) is treated as incompatible
-  verbatimModuleSyntax: false,
-} as const;
 
 /**
  * Default source directory for user code.
@@ -161,28 +120,6 @@ export function detectModuleSystem(
   }
 
   return "cjs";
-}
-
-/**
- * Get compiler module options based on detected module system.
- *
- * @param moduleSystem - The module system to get options for
- * @returns Compiler options for module and moduleResolution
- */
-export function getModuleOptions(moduleSystem: ModuleSystem): {
-  module: string;
-  moduleResolution: string;
-} {
-  if (moduleSystem === "esm") {
-    return {
-      module: "ES2022",
-      moduleResolution: "bundler",
-    };
-  }
-  return {
-    module: "CommonJS",
-    moduleResolution: "Node",
-  };
 }
 
 /**

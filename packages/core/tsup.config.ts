@@ -14,29 +14,6 @@ const shared: Partial<Options> = {
   define: { __TCH_VERSION__: JSON.stringify(version) },
 };
 
-// The lineage analyzer imports `typescript`, but it is build tooling and
-// tree-shakes out of this entry. esbuild still keeps an external import that
-// nothing uses, which leaves a top-level `require("typescript")`, so anyone
-// bundling this package ships the whole compiler. Resolving it to a local
-// side-effect-free module lets esbuild drop it. If code on this path ever does
-// use `typescript`, the module stays in the bundle and throws on load.
-const dropUnusedTypescriptImport: NonNullable<
-  Options["esbuildPlugins"]
->[number] = {
-  name: "drop-unused-typescript-import",
-  setup(build) {
-    build.onResolve({ filter: /^typescript$/ }, () => ({
-      path: "typescript",
-      namespace: "unused-typescript",
-      sideEffects: false,
-    }));
-    build.onLoad({ filter: /.*/, namespace: "unused-typescript" }, () => ({
-      contents:
-        'export default undefined; throw new Error("The main entry must not use typescript");',
-    }));
-  },
-};
-
 const libraryConfig: Options = {
   ...shared,
   entry: ["src/index.ts"],
@@ -52,39 +29,8 @@ const libraryConfig: Options = {
   dts: true,
   sourcemap: true,
   clean: true,
-  // `typescript` is listed here so tsup's external plugin leaves it for
-  // `dropUnusedTypescriptImport`, which would otherwise never see it.
-  noExternal: ["@typed-clickhouse/lib", "typescript"],
-  esbuildPlugins: [dropUnusedTypescriptImport],
-  external: [
-    "@clickhouse/client",
-    "@clickhouse/client-web",
-    "csv-parse",
-    "jose",
-    "toml",
-    "typia",
-    "fs",
-    "path",
-    "process",
-    "node:stream",
-  ],
-};
-
-const compilerPluginConfig: Options = {
-  ...shared,
-  entry: ["src/compilerPlugin.ts"],
-  dts: false,
-  sourcemap: false,
   noExternal: ["@typed-clickhouse/lib"],
   external: [
-    "typescript",
-    "ts-patch",
-    "typia",
-    "typia/lib/programmers/*",
-    "typia/lib/factories/*",
-    "typia/lib/transformers/*",
-    "typia/lib/schemas/*",
-    "typia/lib/tags",
     "@clickhouse/client",
     "@clickhouse/client-web",
     "csv-parse",
@@ -93,29 +39,8 @@ const compilerPluginConfig: Options = {
     "fs",
     "path",
     "process",
-    "node:fs",
     "node:stream",
   ],
-};
-
-const tchTspcConfig: Options = {
-  ...shared,
-  entry: ["src/tch-tspc.ts"],
-  dts: false,
-  sourcemap: false,
-  noExternal: ["@typed-clickhouse/lib"],
-  external: [
-    "ts-patch",
-    "typescript",
-    "child_process",
-    "fs",
-    "path",
-    "process",
-  ],
-  // No `banner` here: src/tch-tspc.ts already starts with its own
-  // `#!/usr/bin/env node` line, which tsup/esbuild preserves automatically.
-  // Adding a banner too duplicated it (two shebang lines), which Node
-  // rejects as a syntax error on the second line.
 };
 
 const tchRunnerConfig: Options = {
@@ -134,7 +59,6 @@ const tchRunnerConfig: Options = {
     "toml",
     "ts-node",
     "tsconfig-paths",
-    "ts-patch",
     "typescript",
     "async_hooks",
     "buffer",
@@ -150,13 +74,10 @@ const tchRunnerConfig: Options = {
     "stream",
     "util",
   ],
-  // No `banner` here either — see the comment in tchTspcConfig above;
-  // src/tch-runner.ts also carries its own shebang line already.
+  // No `banner` here: src/tch-runner.ts already starts with its own
+  // `#!/usr/bin/env node` line, which tsup/esbuild preserves automatically.
+  // Adding a banner too would duplicate it (two shebang lines), which Node
+  // rejects as a syntax error on the second line.
 };
 
-export default defineConfig([
-  libraryConfig,
-  compilerPluginConfig,
-  tchTspcConfig,
-  tchRunnerConfig,
-]);
+export default defineConfig([libraryConfig, tchRunnerConfig]);

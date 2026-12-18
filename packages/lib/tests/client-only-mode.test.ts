@@ -15,6 +15,13 @@ import {
   getSqlResources,
 } from "../src/dmv2/index";
 import { getInternalRegistry, isClientOnlyMode } from "../src/dmv2/internal";
+import { testColumn, testTable } from "./helpers/generated";
+
+const idValueColumns = [
+  testColumn("id", "String"),
+  testColumn("value", "Float64"),
+];
+const idColumns = [testColumn("id", "String")];
 
 describe("Client-Only Mode", () => {
   let originalEnvValue: string | undefined;
@@ -89,15 +96,23 @@ describe("Client-Only Mode", () => {
         }
 
         // First registration should succeed
-        new OlapTable<TestData>("DuplicateTable", {
-          orderByFields: ["id"],
-        });
+        new OlapTable<TestData>(
+          "DuplicateTable",
+          {
+            orderByFields: ["id"],
+          },
+          testTable("DuplicateTable", idValueColumns),
+        );
 
         // Second registration should throw
         expect(() => {
-          new OlapTable<TestData>("DuplicateTable", {
-            orderByFields: ["id"],
-          });
+          new OlapTable<TestData>(
+            "DuplicateTable",
+            {
+              orderByFields: ["id"],
+            },
+            testTable("DuplicateTable", idValueColumns),
+          );
         }).to.throw(
           "OlapTable with name DuplicateTable and version unversioned already exists",
         );
@@ -110,17 +125,25 @@ describe("Client-Only Mode", () => {
         }
 
         // First registration should succeed
-        new OlapTable<TestData>("VersionedTable", {
-          orderByFields: ["id"],
-          version: "1.0",
-        });
+        new OlapTable<TestData>(
+          "VersionedTable",
+          {
+            orderByFields: ["id"],
+            version: "1.0",
+          },
+          testTable("VersionedTable_1.0", idValueColumns),
+        );
 
         // Second registration with same version should throw
         expect(() => {
-          new OlapTable<TestData>("VersionedTable", {
-            orderByFields: ["id"],
-            version: "1.0",
-          });
+          new OlapTable<TestData>(
+            "VersionedTable",
+            {
+              orderByFields: ["id"],
+              version: "1.0",
+            },
+            testTable("VersionedTable_1.0", idValueColumns),
+          );
         }).to.throw(
           "OlapTable with name VersionedTable and version 1.0 already exists",
         );
@@ -131,16 +154,24 @@ describe("Client-Only Mode", () => {
           id: string;
         }
 
-        new OlapTable<TestData>("MultiVersionTable", {
-          orderByFields: ["id"],
-          version: "1.0",
-        });
+        new OlapTable<TestData>(
+          "MultiVersionTable",
+          {
+            orderByFields: ["id"],
+            version: "1.0",
+          },
+          testTable("MultiVersionTable_1.0", idColumns),
+        );
 
         // Different version should succeed
-        new OlapTable<TestData>("MultiVersionTable", {
-          orderByFields: ["id"],
-          version: "2.0",
-        });
+        new OlapTable<TestData>(
+          "MultiVersionTable",
+          {
+            orderByFields: ["id"],
+            version: "2.0",
+          },
+          testTable("MultiVersionTable_2.0", idColumns),
+        );
 
         const tables = getTables();
         expect(tables.size).to.equal(2);
@@ -161,14 +192,22 @@ describe("Client-Only Mode", () => {
         }
 
         // First registration
-        const table1 = new OlapTable<TestData>("ClientOnlyDupeTable", {
-          orderByFields: ["id"],
-        });
+        const table1 = new OlapTable<TestData>(
+          "ClientOnlyDupeTable",
+          {
+            orderByFields: ["id"],
+          },
+          testTable("ClientOnlyDupeTable", idValueColumns),
+        );
 
         // Second registration should NOT throw in client-only mode
-        const table2 = new OlapTable<TestData>("ClientOnlyDupeTable", {
-          orderByFields: ["id"],
-        });
+        const table2 = new OlapTable<TestData>(
+          "ClientOnlyDupeTable",
+          {
+            orderByFields: ["id"],
+          },
+          testTable("ClientOnlyDupeTable", idValueColumns),
+        );
 
         // Registry should have the second table (overwrite)
         const tables = getTables();
@@ -182,15 +221,23 @@ describe("Client-Only Mode", () => {
           id: string;
         }
 
-        const table1 = new OlapTable<TestData>("VersionedDupeTable", {
-          orderByFields: ["id"],
-          version: "1.0",
-        });
+        const table1 = new OlapTable<TestData>(
+          "VersionedDupeTable",
+          {
+            orderByFields: ["id"],
+            version: "1.0",
+          },
+          testTable("VersionedDupeTable_1.0", idColumns),
+        );
 
-        const table2 = new OlapTable<TestData>("VersionedDupeTable", {
-          orderByFields: ["id"],
-          version: "1.0",
-        });
+        const table2 = new OlapTable<TestData>(
+          "VersionedDupeTable",
+          {
+            orderByFields: ["id"],
+            version: "1.0",
+          },
+          testTable("VersionedDupeTable_1.0", idColumns),
+        );
 
         const tables = getTables();
         expect(tables.size).to.equal(1);
@@ -203,12 +250,20 @@ describe("Client-Only Mode", () => {
           id: string;
         }
 
-        new OlapTable<TestData>("IntrospectionTable1", {
-          orderByFields: ["id"],
-        });
-        new OlapTable<TestData>("IntrospectionTable2", {
-          orderByFields: ["id"],
-        });
+        new OlapTable<TestData>(
+          "IntrospectionTable1",
+          {
+            orderByFields: ["id"],
+          },
+          testTable("IntrospectionTable1", idColumns),
+        );
+        new OlapTable<TestData>(
+          "IntrospectionTable2",
+          {
+            orderByFields: ["id"],
+          },
+          testTable("IntrospectionTable2", idColumns),
+        );
 
         const tables = getTables();
         expect(tables.size).to.equal(2);

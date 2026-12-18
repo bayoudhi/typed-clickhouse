@@ -23,7 +23,7 @@
 export type { Key, JWT } from "./browserCompatible";
 
 // ClickHouse resources: tables, views, materialized views, SQL resources,
-// row-level security, life cycle, and the generic WebApp host.
+// row-level security, and life cycle.
 export {
   ClickHouseEngines,
   Aggregated,
@@ -31,6 +31,7 @@ export {
   OlapTable,
   OlapConfig,
   S3QueueTableSettings,
+  TypeGuardError,
   SqlResource,
   View,
   MaterializedView,
@@ -41,17 +42,11 @@ export {
   SelectRowPolicy,
   SelectRowPolicyConfig,
   LifeCycle,
-  WebApp,
-  WebAppConfig,
-  WebAppHandler,
-  FrameworkApp,
   // Registry functions
   getTables,
   getTable,
   getSqlResources,
   getSqlResource,
-  getWebApps,
-  getWebApp,
   getView,
   getViews,
   getMaterializedView,
@@ -59,6 +54,12 @@ export {
   getSelectRowPolicies,
   getSelectRowPolicy,
 } from "./dmv2";
+
+// What the generated file uses: the entries it builds tables and views from,
+// the tree that describes a row type's validators, and the error a table or
+// view throws when it is not given its own entry.
+export type { GeneratedTable, GeneratedView, ValidationNode } from "./dmv2";
+export { GeneratedMetadataError } from "./dmv2";
 
 // ClickHouse column-type decorators and numeric/date aliases (pure types --
 // erased at compile time, so they carry no runtime dependency).
@@ -104,6 +105,10 @@ export type {
   ClickHousePolygon,
   ClickHouseMultiPolygon,
 } from "./dataModels/types";
+
+// The tags a model puts on a field (`string & tags.Format<"uuid">`). A type-only
+// namespace: it adds nothing to the runtime exports.
+export type { tags } from "./dataModels/tags";
 
 // Re-export types and utilities from commons (pure TS, no native deps).
 // ACKs, MAX_RETRIES_PRODUCER, and RETRY_FACTOR_PRODUCER are leftover

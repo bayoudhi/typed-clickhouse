@@ -1,5 +1,4 @@
-import { Pattern, TagBase } from "typia/lib/tags";
-import { tags } from "typia";
+import type { Pattern, tags, TagBase } from "./tags";
 
 export type ClickHousePrecision<P extends number> = {
   _clickhouse_precision?: P;
@@ -294,7 +293,7 @@ type DefaultKeys<T> = {
  * }
  *
  * // Insertable<Events> ≡ { id: string; timestamp: Date; createdAt?: Date }
- * const table = new OlapTable<Events>("events");
+ * const table = new OlapTable<Events>("events", {}, models.events);
  * await table.insert([{ id: "1", timestamp: new Date() }]);
  */
 export type Insertable<T> = {

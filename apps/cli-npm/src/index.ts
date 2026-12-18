@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "child_process";
+import path from "path";
+import { unsupportedNodeMessage } from "@typed-clickhouse/generator/src/bin/nodeVersion";
 
 /**
  * Returns the executable path which is located inside `node_modules`
@@ -41,12 +43,31 @@ function getExePath() {
  * Runs the application with args using nodejs spawn
  */
 function run() {
+  // The binary runs tch-generate and tch-build on this same node, and they
+  // need a newer one than core does: say so before anything starts.
+  const unsupported = unsupportedNodeMessage(process.versions.node);
+  if (unsupported !== undefined) {
+    process.stderr.write(`${unsupported}\n`);
+    process.exit(2);
+  }
+
   const args = process.argv.slice(2);
   // ignore sigint in the node parent process
   // so that we can wait until we have processResult when the rust process returns
   // instead of prematurely exiting
   process.on("SIGINT", () => {});
-  const processResult = spawnSync(getExePath(), args, { stdio: "inherit" });
+  // The binary runs the generator and the project build as node programs: it
+  // finds them, and the node that starts them, through these.
+  const env = {
+    ...process.env,
+    TCH_NODE: process.execPath,
+    TCH_GENERATE_BIN: path.join(__dirname, "tch-generate.js"),
+    TCH_BUILD_BIN: path.join(__dirname, "tch-build.js"),
+  };
+  const processResult = spawnSync(getExePath(), args, {
+    stdio: "inherit",
+    env,
+  });
   process.exit(processResult.status ?? 1);
 }
 

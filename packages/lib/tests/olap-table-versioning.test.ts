@@ -8,43 +8,23 @@
 import { expect } from "chai";
 import { OlapTable, Key, ClickHouseEngines } from "../src/index";
 import { getInternalRegistry, toInfraMap } from "../src/dmv2/internal";
-import { Column } from "../src/dataModels/dataModelTypes";
-import type { IJsonSchemaCollection } from "typia";
+import { testColumn, testTable } from "./helpers/generated";
 
-// Mock schema and columns for testing
-const createMockSchema = (): IJsonSchemaCollection.IV3_1 => ({
-  version: "3.1",
-  components: { schemas: {} },
-  schemas: [{ type: "object", properties: {} }],
-});
-
-const createMockColumns = (fields: string[]): Column[] =>
-  fields.map((field) => ({
-    name: field as any,
-    data_type: "String" as any,
-    required: true,
-    unique: false,
-    primary_key: false,
-    default: null,
-    ttl: null,
-    codec: null,
-    materialized: null,
-    alias: null,
-    annotations: [],
-    comment: null,
-  }));
-
-// Helper function to create OlapTable with mock schema for testing
+// Helper function to create OlapTable with a generated entry for testing. A
+// versioned table's entry is keyed `<name>_<version>`.
 const createTestOlapTable = <T>(
   name: string,
   config: any,
   fields: string[] = ["userId", "eventType", "timestamp", "metadata"],
 ) => {
+  const key = config?.version ? `${name}_${config.version}` : name;
   return new OlapTable<T>(
     name,
     config,
-    createMockSchema(),
-    createMockColumns(fields),
+    testTable<T>(
+      key,
+      fields.map((field) => testColumn(field, "String")),
+    ),
   );
 };
 
@@ -71,7 +51,6 @@ describe("OlapTable Versioning", () => {
     const registry = getInternalRegistry();
     registry.tables.clear();
     registry.sqlResources.clear();
-    registry.webApps.clear();
     registry.materializedViews.clear();
     registry.views.clear();
   });

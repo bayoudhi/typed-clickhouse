@@ -10,6 +10,354 @@ environment-variable prefix, and the project-local working directory.
 **Read [Before you start](#before-you-start) first.** If your project uses any
 capability listed there, it cannot migrate to 0.1.0 at all.
 
+**0.4.0 changed how schemas are built.** A generator replaced the compiler
+plugin, and the steps below leave the plugin out. If you start from the
+predecessor package, follow them and then
+[Upgrading from 0.3 to 0.4](#upgrading-from-03-to-04), or install 0.4.0 or
+later in step 1 and go straight there.
+
+---
+
+## Upgrading from 0.3 to 0.4
+
+0.4 removes the compiler plugin. Until 0.3, a plugin inside `tspc` read your
+types and rewrote every `new OlapTable<Row>(...)` while the project compiled.
+Now `typed-clickhouse generate models` reads your types and writes the result
+to `tch.generated.ts`, a file you commit. Each `OlapTable` and
+`MaterializedView` takes its entry from that file as its last argument. The
+project compiles with plain `tsc`.
+
+Your tables do not need to change, and for most projects `typed-clickhouse
+plan` stays empty. The exception is a row type built with `Pick`, `Omit` or
+another mapped type, whose columns can come out in another order than in 0.3;
+with two `Key` columns or more, that changes the primary key, and `plan` drops
+and recreates the table. Read [Column order](#column-order), and review the
+first plan in every environment before you migrate (step 9).
+
+### 1. Upgrade the packages to 0.4
+
+```bash
+npm install @typed-clickhouse/core@^0.4.0
+npm install -D @typed-clickhouse/cli@^0.4.0
+```
+
+Keep the two on the same version. Before it runs your code, the CLI compares
+its version with core's and stops on a difference:
+
+```
+Version mismatch: installed @typed-clickhouse/core is <core version>, but the CLI is <CLI version>. Please install @typed-clickhouse/core@<CLI version>.
+```
+
+The steps that follow need 0.4. A 0.3 CLI has no `generate models` command, and
+a 0.3 core does not take the `models` argument that step 6 adds.
+
+The CLI needs Node.js 20.19 or later on Node 20, or 22.12 or later. The
+generator reads your types with TypeScript 7, an ES module, and loads it from
+CommonJS, which older versions refuse (`ERR_REQUIRE_ESM`); on one of them
+every command stops with `typed-clickhouse needs Node.js 20.19 or later (or
+22.12 or later), found <version>`. Core alone runs on Node 20. Raise the Node
+version of your CI and deploy images to match.
+
+If you run the CLI through `npx` with the package name, name the command too.
+`@typed-clickhouse/cli` now ships three commands (`typed-clickhouse`,
+`tch-generate` and `tch-build`), and none is named after the package, so npx
+cannot pick one and stops with `could not determine executable to run`:
+
+```diff
+-npx --yes @typed-clickhouse/cli@0.3.2 migrate --clickhouse-url "$URL"
++npx --yes -p @typed-clickhouse/cli@0.4.0 typed-clickhouse migrate --clickhouse-url "$URL"
+```
+
+`npx typed-clickhouse …` from a project that installs the CLI works as before.
+
+### 2. Remove the plugin, ts-patch and typia
+
+Delete the two entries from the `plugins` array in `tsconfig.json`, and the
+array too if it is empty afterwards:
+
+```diff
+ {
+   "compilerOptions": {
+-    "plugins": [
+-      { "transform": "@typed-clickhouse/core/compilerPlugin" },
+-      { "transform": "typia/lib/transform" }
+-    ]
+   }
+ }
+```
+
+Uninstall `ts-patch`, take `ts-patch install` out of any `prepare` or
+`postinstall` script, and build with `tsc` wherever you built with `tspc`. If
+you wrote the longer path `@typed-clickhouse/core/dist/compilerPlugin.js`,
+delete that entry too.
+
+Uninstall `typia` as well, with two exceptions:
+
+- Keep it as a dev dependency if a model uses a typia tag other than `Format`,
+  `Type` or `Pattern`, such as `MinLength` or `Minimum`. Core does not ship
+  those, and the generator reads them from your typia install (step 7). Only
+  its types are used.
+- Keep it, and `ts-patch`, if your own code calls typia functions, such as
+  `typia.createValidate` in an API. That code still needs typia's transform,
+  and typed-clickhouse no longer configures it for you.
+
+### 3. Use TypeScript 6.0 or later
+
+```bash
+npm install -D typescript@^6.0.0
+```
+
+On an older TypeScript, `tch-build` stops with `typed-clickhouse 0.4.0 needs
+TypeScript 6.0 or later, found <version>`. Upgrading also replaces the copy
+that `ts-patch install` patched.
+
+TypeScript 6.0 deprecates some options older projects set, such as
+`"moduleResolution": "node"`. `tsc` reports them as TS5107 and says how to fix
+each one.
+
+### 4. Make tsconfig.json valid for TypeScript 7
+
+The generator reads your project with the TypeScript 7 that ships with the CLI,
+whichever TypeScript compiles it, and it refuses a `tsconfig.json` that sets an
+option TypeScript 7 removed. Your project may compile on TypeScript 6.0 and
+still stop `generate models`, `tch-build` and every command that loads your
+code with:
+
+```
+The project's tsconfig.json cannot be used with TypeScript 7:
+error TS5102: Option 'baseUrl' has been removed. Please remove it from your configuration.
+```
+
+`"ignoreDeprecations": "6.0"` silences TypeScript 6.0 only, so it does not
+help. Remove or change these options (each one checked against TypeScript
+7.1.2):
+
+| Option | TypeScript 7.1 says | Instead |
+| --- | --- | --- |
+| `baseUrl` | TS5102 | Remove it. `paths` resolve relative to `tsconfig.json` without it, and an import that only `baseUrl` resolved (`import "app/util"`) needs a `paths` entry such as `"app/*": ["./app/*"]` |
+| `outFile` | TS5102 | Remove it and compile to `outDir` |
+| `downlevelIteration` | TS5102 | Remove it |
+| `"target": "ES5"` | TS5108 | `ES2015` or later |
+| `"esModuleInterop": false` | TS5108 | Remove it: it is always on |
+| `"allowSyntheticDefaultImports": false` | TS5108 | Remove it: it is always on |
+| `"alwaysStrict": false` | TS5108 | Remove it: it is always on |
+| `"module": "none"` | TS6046 | `commonjs`, or another module kind TypeScript 7 lists |
+
+`"moduleResolution": "node"` (also `"node10"` and `"classic"`) and `"module":
+"amd"`, `"umd"` or `"system"` are not on this list: `generate models` and
+`tch-build` set both options themselves and accept a project that has them.
+Your own `tsc` on TypeScript 7.1 does not (TS5108), and on 6.0 it reports
+TS5107, so switch `moduleResolution` to `bundler` or `nodenext` when you move
+it.
+
+### 5. Generate the models
+
+```bash
+npx typed-clickhouse generate models
+```
+
+This writes `tch.generated.ts` to your source directory, `app/tch.generated.ts`
+by default. Commit it. You can run it before step 6: the generator finds your
+tables and views even though they do not pass `models` yet.
+
+### 6. Pass each table and view its entry
+
+Add the entry as the last argument. An `OlapTable` now needs its config
+argument too: pass `{}` if you had none.
+
+```diff
++import { models } from "./tch.generated";
++
+-export const events = new OlapTable<Event>("events", { orderByFields: ["id"] });
++export const events = new OlapTable<Event>(
++  "events",
++  { orderByFields: ["id"] },
++  models.events,
++);
+```
+
+The import path is relative to the file that imports it: from
+`app/tables/events.ts`, import `../tch.generated`. In an ES module project
+(`"type": "module"`, `nodenext` resolution), end it in `.js`, as for any
+relative import there: `./tch.generated.js`.
+
+A `MaterializedView` takes the entry as its second argument, after the options
+object: `models.<materializedViewName>`.
+
+The key of a table is its name, or `` `${name}_${version}` `` when its config
+sets a `version`: `models["events_1.0"]`. `tsc` lists every call that still
+lacks the argument (`Expected 3 arguments, but got 2.` for a table, `Expected 2
+arguments, but got 1.` for a view). Models that `db pull` wrote before 0.4 need
+the same edit. Run `db pull` again, or edit them by hand. From 0.4 it writes
+`new OlapTable<T>(name, config, models["<key>"])` with `import { models } from
+"./tch.generated"` (`.js` at the end in an ES module project), and reminds you
+to run `generate models`.
+
+### 7. Import `tags` from core
+
+For the tags core ships, change the import:
+
+```diff
+-import { tags } from "typia";
++import type { tags } from "@typed-clickhouse/core";
+```
+
+If you wrote `typia.tags.Format<"uuid">`, write `tags.Format<"uuid">`.
+
+`tags` has `Format`, `Type`, `Pattern` and `TagBase`, in the same
+`"typia.tag"` shape as typia 9.7.2's, so a model that already uses typia's tags
+works and the two are interchangeable. It is type-only: with
+`verbatimModuleSyntax` you must write `import type`. `tags.Format.Value` and
+`tags.TagBase.IProps` are not provided.
+
+Core does not ship typia's other tags (`MinLength`, `Minimum` and the rest).
+If a model uses one, keep typia as a dev dependency (step 2) and keep a
+type-only import of it for those tags, next to core's:
+
+```typescript
+import type { tags } from "@typed-clickhouse/core";
+import type { tags as typiaTags } from "typia";
+
+export interface Account {
+  id: string & tags.Format<"uuid">;
+  name: string & typiaTags.MinLength<2>;
+  seats: number & typiaTags.Minimum<1>;
+}
+```
+
+The generator still reads them: a tag whose check is an expression over
+`$input` is honoured. A tag that calls a typia helper that is not ported, such
+as `UniqueItems`, fails with `unsupported tag <kind> on <property>`.
+
+### 8. Check the file in CI
+
+```bash
+npx typed-clickhouse generate models --check
+```
+
+It writes nothing. It exits `0` when the file is up to date, `1` when it is
+missing or out of date, and `2` on an error. `plan`, `migrate` and `check`
+write the file themselves before they compile, and so does `build`, in the copy
+of the project it packages rather than in your tree. Plain `tsc` and your
+application do not, so this is the step that stops a stale file from shipping.
+
+Run it before `plan`, `migrate` or `check` in the same job: once one of them
+has rewritten the file, `--check` passes whatever was committed.
+
+A `~/.tch/config.toml` the CLI cannot read makes every command exit `1` before
+it starts, `--check` included, which reads as a stale file. Do not bake a
+broken one into a CI image.
+
+### 9. Review the first plan before you migrate
+
+Before the first `migrate` on 0.4, run `plan` against every environment, and
+read it:
+
+```bash
+npx typed-clickhouse plan --clickhouse-url "$URL"
+```
+
+It should be empty, or list only changes you made. If it drops and recreates a
+table, or modifies a Nested or named-tuple column, that you did not change, the
+cause is [column order](#column-order). Either declare that row type as an
+interface with its columns in the live table's order, or pin the keys in the
+table's config to the live table's: `primaryKeyExpression` for the primary key
+(the diff takes it in place of the `Key` columns), and `orderByFields` for the
+ORDER BY. Then plan again until the plan is what you expect.
+
+Do not let a deploy or CI job run `migrate` unattended for the first 0.4
+release.
+
+#### Column order
+
+0.4 reads types with TypeScript 7, where 0.3 read them with TypeScript 5.9. The
+two list the properties of some types in another order:
+
+- `Pick` and `Omit` columns follow the order of the source type's declaration.
+  0.3 used the order in which the key literal types happened to be created,
+  which depends on the rest of the program: with `interface Base { id; region;
+  tenant; x }`, `Omit<Base, "x">` gave `tenant, region, id` if another type had
+  declared those names in that order first.
+- `Record` over literal keys, and any other mapped type over a list of literal
+  keys (`{ [K in "a" | "b"]: ... }`), keeps the compiler's order, which is now
+  TypeScript 7's.
+- A homomorphic mapped type (`Partial`, `Required`, `Readonly`, `{ [K in keyof
+  S]: ... }`) follows `S`'s order, as in 0.3. So do the members an interface
+  inherits from one, and each part of an intersection (`Partial<S> & { more:
+  string }`).
+
+The schema diff matches plain columns by name, so for most tables a new order
+produces no DDL. Three things depend on the order:
+
+- The primary key built from `Key` columns, which lists them in column order.
+  With two `Key` columns or more, a new order is a new primary key, and `plan`
+  drops and recreates the table.
+- The table's `ORDER BY` when its config gives neither `orderByFields` nor
+  `orderByExpression`: it falls back to that primary key.
+- The fields of a Nested column (an object-typed property) and of a named
+  tuple, which are compared by position. A new order shows as a `MODIFY
+  COLUMN`.
+
+`generate models` warns on stderr, once per table or view, when its `Key`
+columns or the fields of one of those columns take their order from `Pick`,
+`Omit` or another mapped type over a list of keys:
+
+```
+app/tables.ts:12: warning: models["events"]: the order of its Key columns (its primary key) comes from Pick, Omit or another mapped type over a list of keys, and may differ from typed-clickhouse 0.3's: the first plan on 0.4 can drop and recreate the table. Before the first migrate, see https://github.com/bayoudhi/typed-clickhouse/blob/main/MIGRATION.md#column-order
+```
+
+The warning changes neither the exit code nor the file, and it shows on every
+run while the row type stays as it is: once the plan is what you expect, it
+has nothing more to tell you. `plan` and `migrate` do not print it. A table
+created after the upgrade simply gets the new order.
+
+### 10. Stop using `WebApp`
+
+`WebApp` is removed, with `getWebApp` and `getWebApps`. Serve HTTP with your
+own framework.
+
+### Also changed in 0.4
+
+- **Column order.** A row type built with `Pick`, `Omit` or another mapped type
+  over a list of keys can list its columns in another order than in 0.3. That
+  changes nothing for plain columns, but it can change a primary key made of
+  `Key` columns (and the `ORDER BY` that falls back to it), or the fields of a
+  Nested or named-tuple column: see [Column order](#column-order).
+- **Not supported yet.** Generation fails, with a message that names the
+  property, on recursive types (inside a JSON column too), on index signatures
+  and `Record` keys that are not `string` (number or template-literal keys),
+  and on `Map`, `Set`, `RegExp` and typed arrays.
+- **Line endings.** The check compares the file byte for byte. A
+  `tch.generated.ts` checked out with CRLF line endings reads as stale, and so
+  does one a formatter rewrote. Add `tch.generated.ts text eol=lf` to
+  `.gitattributes`, and list the file in `.prettierignore`.
+- **Failed builds fail.** A build with type errors or a generator error now
+  stops the command with the compiler's and the generator's messages. The CLI
+  no longer falls back to an earlier compiled output, which was stale, so an
+  error that used to hide behind it can show up now.
+- **Which TypeScript.** The generator always reads types with the TypeScript 7
+  that ships with `@typed-clickhouse/cli`, which needs Node.js 20.19 or later
+  on Node 20, or 22.12 or later.
+  `tch-build` compiles with your project's TypeScript (6.0 or later), or with
+  the 7.1 that ships with the CLI when the project has none.
+- **Finding the library.** Only a file that imports `@typed-clickhouse/core`
+  directly tells the generator where the library is. A wrapper package of your
+  own that re-exports `OlapTable` is not recognised as the library.
+- **Binaries.** `tch-tspc` is gone. `@typed-clickhouse/cli` ships `tch-build`,
+  which generates and compiles, and `tch-generate`; `tch-runner` is unchanged.
+  With three commands in the package, `npx @typed-clickhouse/cli <command>`
+  stops working: use `npx -p @typed-clickhouse/cli typed-clickhouse <command>`
+  (see step 1).
+- **Validation.** Rows are validated as before. The runtime validators
+  reproduce typia 9.7.2's verdicts, and a parity suite pins that. One
+  exception, the one place 0.4 is stricter: a row type that is a class has its
+  `private` and `protected` properties validated too, where typia skipped
+  them.
+- **`schema` and `allowExtraFields` are gone.** An `OlapTable`, a materialized
+  view's `targetTable` included, no longer has the `schema` field (the JSON
+  schema the plugin injected) nor `allowExtraFields`. Code that read them must
+  stop.
+
 ---
 
 ## Upgrading within 0.x: plans stop repeating no-op changes
@@ -51,8 +399,8 @@ the version you are on.
 
 What survives is the ClickHouse half: `OlapTable`, `View`, `MaterializedView`,
 `SelectRowPolicy`, `SqlResource`, the typed query layer (`QueryClient`,
-`defineQueryModel`, `createQueryHandler`), `WebApp`, and the
-plan/migrate/`db pull`/seed commands that operate on them.
+`defineQueryModel`, `createQueryHandler`), and the plan/migrate/`db pull`/seed
+commands that operate on them.
 
 ---
 
@@ -138,9 +486,9 @@ If your `package.json` had a `moose` script alias, point it at the new binary:
    }
 ```
 
-The two helper binaries the CLI spawns were renamed too, from `moose-tspc` and
-`moose-runner` to `tch-tspc` and `tch-runner`. You only need to know this if you
-invoked them directly; the CLI resolves them itself.
+The helper binary the CLI spawns to run your compiled models was renamed too,
+from `moose-runner` to `tch-runner`. You only need to know this if you invoked
+it directly; the CLI resolves it itself.
 
 ## 4. Config file
 
@@ -196,28 +544,9 @@ A handful of one-off variables moved as well: `MOOSE_SOURCE_DIR` →
 `TCH_SOURCE_DIR`, `MOOSE_CLIENT_ONLY` → `TCH_CLIENT_ONLY`,
 `MOOSE_DISABLE_COMPILER_LOGS` → `TCH_DISABLE_COMPILER_LOGS`.
 
-## 6. tsconfig.json
+## 6. Project directories
 
-The compiler plugin's transform path follows the package rename:
-
-```diff
- {
-   "compilerOptions": {
-     "plugins": [
--      { "transform": "@bayoudhi/moose-lib-serverless/dist/compilerPlugin.js" },
-+      { "transform": "@typed-clickhouse/core/dist/compilerPlugin.js" },
-       { "transform": "typia/lib/transform" }
-     ]
-   }
- }
-```
-
-Getting this wrong is quiet, not loud: without the transform, your table schemas
-are emitted empty and the CLI plans a migration that drops all your columns.
-After editing, run `npx typed-clickhouse plan` and confirm the plan is empty
-before you run anything that writes.
-
-Two directories also moved, both of which you should gitignore:
+Two directories moved, both of which you should gitignore:
 
 ```diff
 -.moose/
@@ -335,7 +664,7 @@ The old entry is left in your keychain. Delete it by hand if you want it gone
 [ ] No Stream / IngestPipeline / Task / Workflow imports, no `moose dev` loop
 [ ] package.json dependencies swapped, node_modules reinstalled
 [ ] import specifiers updated
-[ ] tsconfig.json plugin transform path updated
+[ ] On 0.4 or later: "Upgrading from 0.3 to 0.4" done, tch.generated.ts committed
 [ ] moose.config.toml renamed to tch.config.toml (optional)
 [ ] MOOSE_* environment variables renamed to TCH_*, including CI and deploys
 [ ] .gitignore: .moose/ -> .tch/, stale .moose/ deleted

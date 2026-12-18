@@ -7,6 +7,16 @@ import { expressMiddleware } from "../src/consumption-apis/webAppHelpers";
 import { sql } from "../src/sqlHelpers";
 import { OlapTable, SelectRowPolicy } from "../src/dmv2";
 import { getSelectRowPolicies } from "../src/dmv2/registry";
+import { testColumn, testTable } from "./helpers/generated";
+
+const idNameColumns = [
+  testColumn("id", "Float64"),
+  testColumn("name", "String"),
+];
+const idOrgIdColumns = [
+  testColumn("id", "String"),
+  testColumn("org_id", "String"),
+];
 
 /**
  * Temporarily replaces console.warn, runs a callback, and restores the original.
@@ -284,7 +294,11 @@ describe("BYOF Standalone Functionality", function () {
         name: string;
       }
 
-      const table = new OlapTable<TestModel1>("table_no_db");
+      const table = new OlapTable<TestModel1>(
+        "table_no_db",
+        {},
+        testTable("table_no_db", idNameColumns),
+      );
       const query = sql`SELECT * FROM ${table}`;
 
       // Table without database should be rendered inline as `table_no_db`
@@ -299,9 +313,13 @@ describe("BYOF Standalone Functionality", function () {
         name: string;
       }
 
-      const table = new OlapTable<TestModel2>("table_with_db", {
-        database: "my_database",
-      });
+      const table = new OlapTable<TestModel2>(
+        "table_with_db",
+        {
+          database: "my_database",
+        },
+        testTable("table_with_db", idNameColumns),
+      );
       const query = sql`SELECT * FROM ${table}`;
 
       // Table with database should be rendered as `my_database`.`table_with_db`
@@ -316,10 +334,18 @@ describe("BYOF Standalone Functionality", function () {
         name: string;
       }
 
-      const table1 = new OlapTable<TestModel3>("multi_table1", {
-        database: "db1",
-      });
-      const table2 = new OlapTable<TestModel3>("multi_table2"); // no database
+      const table1 = new OlapTable<TestModel3>(
+        "multi_table1",
+        {
+          database: "db1",
+        },
+        testTable("multi_table1", idNameColumns),
+      );
+      const table2 = new OlapTable<TestModel3>(
+        "multi_table2",
+        {},
+        testTable("multi_table2", idNameColumns),
+      ); // no database
       const query = sql`SELECT * FROM ${table1} JOIN ${table2}`;
 
       // Should properly interpolate both tables
@@ -335,9 +361,13 @@ describe("BYOF Standalone Functionality", function () {
         name: string;
       }
 
-      const table = new OlapTable<TestModel4>("events_table", {
-        database: "analytics",
-      });
+      const table = new OlapTable<TestModel4>(
+        "events_table",
+        {
+          database: "analytics",
+        },
+        testTable("events_table", idNameColumns),
+      );
       const userId = 123;
       const query = sql`SELECT * FROM ${table} WHERE user_id = ${userId}`;
 
@@ -378,10 +408,14 @@ describe("BYOF Standalone Functionality", function () {
       org_id: string;
     }
 
-    let testTable: OlapTable<TestEvent>;
+    let rlsTable: OlapTable<TestEvent>;
 
     before(() => {
-      testTable = new OlapTable<TestEvent>("RlsTestTable");
+      rlsTable = new OlapTable<TestEvent>(
+        "RlsTestTable",
+        {},
+        testTable("RlsTestTable", idOrgIdColumns),
+      );
     });
 
     afterEach(() => {
@@ -399,7 +433,7 @@ describe("BYOF Standalone Functionality", function () {
 
     it("should use a different ClickHouse client than the base for RLS queries", async () => {
       new SelectRowPolicy("test_rls_policy", {
-        tables: [testTable],
+        tables: [rlsTable],
         column: "org_id",
         claim: "org_id",
       });
@@ -416,7 +450,7 @@ describe("BYOF Standalone Functionality", function () {
 
     it("should cache the RLS client across rlsContext calls", async () => {
       new SelectRowPolicy("test_rls_cached", {
-        tables: [testTable],
+        tables: [rlsTable],
         column: "org_id",
         claim: "org_id",
       });
@@ -435,7 +469,7 @@ describe("BYOF Standalone Functionality", function () {
 
     it("should return the base client when no rlsContext even with policies registered", async () => {
       new SelectRowPolicy("test_rls_nocontext", {
-        tables: [testTable],
+        tables: [rlsTable],
         column: "org_id",
         claim: "org_id",
       });

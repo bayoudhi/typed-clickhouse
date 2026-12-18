@@ -76,10 +76,11 @@
       }
     });
 
-    it("ships both CLI binaries", () => {
-      for (const f of ["tch-tspc.js", "tch-runner.js"]) {
-        assert.ok(existsSync(join(dist, f)), `missing dist/${f}`);
-      }
+    it("ships the tch-runner binary", () => {
+      assert.ok(
+        existsSync(join(dist, "tch-runner.js")),
+        "missing dist/tch-runner.js",
+      );
     });
   });
 })();

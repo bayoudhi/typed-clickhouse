@@ -47,6 +47,10 @@ export type SimpleAggregated<
 };
 
 export { OlapTable, OlapConfig, S3QueueTableSettings } from "./sdk/olapTable";
+export type { GeneratedTable, GeneratedView } from "./generated";
+export { GeneratedMetadataError } from "./generated";
+export type { ValidationNode } from "../validation/ir";
+export { TypeGuardError } from "../validation/typeGuardError";
 export { ClickHouseEngines } from "../dataModels/types";
 export {
   MaterializedView,
@@ -59,20 +63,12 @@ export { SqlResource } from "./sdk/sqlResource";
 export { View } from "./sdk/view";
 export { SelectRowPolicy, SelectRowPolicyConfig } from "./sdk/selectRowPolicy";
 export { LifeCycle } from "./sdk/lifeCycle";
-export {
-  WebApp,
-  WebAppConfig,
-  WebAppHandler,
-  FrameworkApp,
-} from "./sdk/webApp";
 
 export {
   getTables,
   getTable,
   getSqlResources,
   getSqlResource,
-  getWebApps,
-  getWebApp,
   getMaterializedViews,
   getMaterializedView,
   getViews,

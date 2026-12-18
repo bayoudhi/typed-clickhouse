@@ -6,7 +6,7 @@
  * @module query-layer/validation
  */
 
-import type { IValidation } from "typia";
+import type { IValidation } from "./iValidation";
 
 // --- Error Types ---
 

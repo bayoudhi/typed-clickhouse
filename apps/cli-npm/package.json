@@ -29,22 +29,31 @@
     "directory": "apps/cli-npm"
   },
   "bin": {
-    "typed-clickhouse": "dist/index.js"
+    "typed-clickhouse": "dist/index.js",
+    "tch-generate": "dist/tch-generate.js",
+    "tch-build": "dist/tch-build.js"
   },
   "files": [
     "dist"
   ],
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "dependencies": {
+    "typescript": "^7.1.2"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "build": "tsc",
+    "build": "tsup",
     "test": "node --test src/index.test.mjs"
   },
   "devDependencies": {
+    "@repo/ts-config": "workspace:*",
+    "@typed-clickhouse/generator": "workspace:*",
     "@types/node": "^20",
     "eslint": "^9.39.0",
-    "@repo/ts-config": "workspace:*",
-    "typescript": "^5.7.0"
+    "tsup": "^8.4.0"
   }
 }
