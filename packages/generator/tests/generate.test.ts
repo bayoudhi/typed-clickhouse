@@ -149,10 +149,7 @@ describe("generateModels", function () {
     });
   });
 
-  // Needs Task 6's constructors (3-argument OlapTable, 2-argument
-  // MaterializedView): until then tsc reports TS2575 on both calls, and
-  // nothing else. Enabled in Task 6 Step 4.
-  it.skip("first run compiles: plain tsc --noEmit on the project exits 0", function () {
+  it("first run compiles: plain tsc --noEmit on the project exits 0", function () {
     this.timeout(120000);
     const project = {
       ...PROJECT,
@@ -614,12 +611,10 @@ export interface EventRow {
     }
   });
 
-  // Needs Task 6: the constructors that take the generated entry; until then
-  // tsc reports TS2575 on both calls, and nothing else. Enabled in Task 6
-  // Step 4. The compiled project loads @typed-clickhouse/core at runtime, so
-  // the fixture links it to lib's package: lib must be built with its
-  // declarations (`pnpm --filter @typed-clickhouse/lib build`).
-  it.skip("the compiled output's validators reject a wrong row", function () {
+  // The compiled project loads @typed-clickhouse/core at runtime, so the
+  // fixture links it to lib's package: lib must be built with its declarations
+  // (`pnpm --filter @typed-clickhouse/lib build`).
+  it("the compiled output's validators reject a wrong row", function () {
     this.timeout(120000);
     const LIB_DIR = path.dirname(path.dirname(LIB_ENTRY));
     withTempDir(
