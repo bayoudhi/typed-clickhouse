@@ -114,12 +114,15 @@ fn main() -> ExitCode {
             ExitCode::from(0)
         }
         Err(e) => {
-            show_message!(e.message_type, e.message);
+            // A failure that was already reported (see `RoutineFailure::silent`) has no message
+            if !e.message.action.is_empty() || !e.message.details.is_empty() {
+                show_message!(e.message_type, e.message);
+            }
             if let Some(err) = e.error {
                 eprintln!("{err:?}");
             }
             ensure_terminal_cleanup();
-            ExitCode::from(1)
+            ExitCode::from(e.exit_code)
         }
     };
 

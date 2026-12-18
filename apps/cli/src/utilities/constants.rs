@@ -90,12 +90,6 @@ pub static QUIET_STDOUT: AtomicBool = AtomicBool::new(false);
 /// This is set once at startup based on CLI flags
 pub static SHOW_TIMING: AtomicBool = AtomicBool::new(false);
 
-/// Global flag indicating we're running in dev mode (`typed-clickhouse dev`).
-/// When true, `tspc --watch` is handling TypeScript compilation, so we don't need
-/// to run `ensure_typescript_compiled` ourselves.
-/// This is set once at the start of `start_development_mode`.
-pub static IS_DEV_MODE: AtomicBool = AtomicBool::new(false);
-
 pub const PYTHON_WORKER_WRAPPER_PACKAGE_NAME: &str = "python_worker_wrapper";
 pub const CONSUMPTION_WRAPPER_PACKAGE_NAME: &str = "consumption_wrapper";
 pub const UTILS_WRAPPER_PACKAGE_NAME: &str = "utils";

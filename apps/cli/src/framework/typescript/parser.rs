@@ -1,8 +1,8 @@
 use std::fs;
 
 use serde_json::Value;
-use tracing::debug;
 
+use crate::framework::typescript::node_tool::{node_tool_command, run_captured, NodeTool};
 use crate::project::Project;
 use crate::utilities::constants::CLI_PROJECT_INTERNAL_DIR;
 
@@ -33,11 +33,11 @@ pub enum TypescriptParsingError {
 /// Default output directory for compiled TypeScript code.
 pub const DEFAULT_OUT_DIR: &str = ".tch/compiled";
 
-/// Reads the outDir from .tch/.compile-config.json (written by tch-tspc).
+/// Reads the outDir from .tch/.compile-config.json (written by tch-build).
 /// Falls back to default if the file doesn't exist.
 ///
 /// This avoids duplicating the outDir resolution logic between Rust and TypeScript.
-/// tch-tspc is the source of truth for where it compiles to.
+/// tch-build is the source of truth for where it compiles to.
 fn read_compile_config_out_dir(project: &Project) -> Option<String> {
     let config_path = project
         .project_location
@@ -51,7 +51,7 @@ fn read_compile_config_out_dir(project: &Project) -> Option<String> {
 }
 
 /// Gets the path to the compiled index.js for a TypeScript project.
-/// Reads from .tch/.compile-config.json (written by tch-tspc) to know where output is.
+/// Reads from .tch/.compile-config.json (written by tch-build) to know where output is.
 pub fn get_compiled_index_path(project: &Project) -> std::path::PathBuf {
     let out_dir =
         read_compile_config_out_dir(project).unwrap_or_else(|| DEFAULT_OUT_DIR.to_string());
@@ -64,56 +64,86 @@ pub fn get_compiled_index_path(project: &Project) -> std::path::PathBuf {
 
 /// Ensures TypeScript is compiled before loading infrastructure.
 ///
-/// Runs tch-tspc to compile TypeScript. Respects user's tsconfig.json outDir
-/// if specified, otherwise uses .tch/compiled.
+/// Runs `tch-build`: it generates `<source dir>/tch.generated.ts`, then compiles the project
+/// with `noEmitOnError: true`. Respects the user's tsconfig.json outDir if specified, otherwise
+/// uses .tch/compiled.
+///
+/// Any failure, a generator error or a compile error, is an error here. A compiled index left by
+/// an earlier run is never accepted in its place: it would describe a schema the source no longer
+/// has.
 ///
 /// This should be called before loading TypeScript infrastructure to ensure
 /// compiled artifacts exist for the dmv2-serializer.
 pub fn ensure_typescript_compiled(project: &Project) -> Result<(), TypescriptParsingError> {
-    use crate::utilities::constants::IS_DEV_MODE;
-    use std::sync::atomic::Ordering;
+    // Don't pass outDir - let tch-build read from tsconfig or use default.
+    let mut command = node_tool_command(NodeTool::Build, &project.project_location, &|name| {
+        std::env::var(name).ok()
+    });
+    command.env("TCH_SOURCE_DIR", &project.source_dir);
 
-    // In dev mode, tspc --watch handles compilation. We don't need to run tspc ourselves
-    // because spawn_and_await_initial_compile() already started it and the watcher keeps
-    // it running for incremental compilation.
-    if IS_DEV_MODE.load(Ordering::Relaxed) {
-        debug!(
-            "Skipping ensure_typescript_compiled: tspc --watch is handling compilation in dev mode"
-        );
-        return Ok(());
-    }
-
-    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin".to_string());
-    let bin_path = format!(
-        "{}/node_modules/.bin:{}",
-        project.project_location.display(),
-        path
-    );
-
-    // Don't pass outDir - let tch-tspc read from tsconfig or use default
-    // Call tch-tspc directly (bin from @typed-clickhouse/core) instead of npx
-    // since npx would try to find a standalone package named "tch-tspc"
-    let output = std::process::Command::new("tch-tspc")
-        .current_dir(&project.project_location)
-        .env("TCH_SOURCE_DIR", &project.source_dir)
-        .env("PATH", bin_path)
-        .output()
-        .map_err(|e| {
-            TypescriptParsingError::CompilationError(format!("Failed to run tch-tspc: {}", e))
-        })?;
+    let output = run_captured(NodeTool::Build, &mut command)
+        .map_err(|e| TypescriptParsingError::CompilationError(e.to_string()))?;
 
     if output.status.success() {
         Ok(())
     } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        // Check if output was generated despite errors (noEmitOnError: false)
-        let compiled_index = get_compiled_index_path(project);
-        if compiled_index.exists() {
-            // Compilation succeeded with warnings
-            debug!("TypeScript compiled with warnings: {}", stderr);
-            Ok(())
-        } else {
-            Err(TypescriptParsingError::CompilationError(stderr.to_string()))
-        }
+        Err(TypescriptParsingError::CompilationError(
+            compile_failure_message(
+                &String::from_utf8_lossy(&output.stdout),
+                &String::from_utf8_lossy(&output.stderr),
+            ),
+        ))
+    }
+}
+
+/// What `tch-build` printed when it failed. tsc prints its diagnostics on stdout, while the
+/// generator's errors and the unsupported-TypeScript message go to stderr, so both are needed.
+fn compile_failure_message(stdout: &str, stderr: &str) -> String {
+    let parts: Vec<&str> = [stderr.trim(), stdout.trim()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.is_empty() {
+        "tch-build failed without printing anything".to_string()
+    } else {
+        parts.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failure_message_has_stderr_then_stdout() {
+        let message = compile_failure_message(
+            "app/models.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.\n",
+            "tch-build: TypeScript reported errors\n",
+        );
+        assert_eq!(
+            message,
+            "tch-build: TypeScript reported errors\n\
+             app/models.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'."
+        );
+    }
+
+    #[test]
+    fn failure_message_skips_an_empty_stream() {
+        assert_eq!(
+            compile_failure_message("  \n", "app/models.ts:7: unsupported type\n"),
+            "app/models.ts:7: unsupported type"
+        );
+        assert_eq!(
+            compile_failure_message("error TS1005: ';' expected.\n", ""),
+            "error TS1005: ';' expected."
+        );
+    }
+
+    #[test]
+    fn failure_message_is_never_empty() {
+        assert_eq!(
+            compile_failure_message("", " \n"),
+            "tch-build failed without printing anything"
+        );
     }
 }

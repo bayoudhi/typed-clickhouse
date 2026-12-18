@@ -32,6 +32,7 @@ pub mod auth;
 pub mod build;
 pub mod code_generation;
 pub mod format_query;
+pub mod generate_models;
 pub mod logs;
 pub mod ls;
 pub mod migrate;
@@ -71,6 +72,8 @@ pub struct RoutineFailure {
     pub message: Message,
     pub message_type: MessageType,
     pub error: Option<anyhow::Error>,
+    /// The exit code of the process: 1 unless a command has to report another one.
+    pub exit_code: u8,
 }
 impl RoutineFailure {
     pub fn new<F: Into<anyhow::Error>>(message: Message, error: F) -> Self {
@@ -78,6 +81,7 @@ impl RoutineFailure {
             message,
             message_type: MessageType::Error,
             error: Some(error.into()),
+            exit_code: 1,
         }
     }
 
@@ -87,7 +91,20 @@ impl RoutineFailure {
             message,
             message_type: MessageType::Error,
             error: None,
+            exit_code: 1,
         }
+    }
+
+    /// A failure that has already been reported, by a program that printed its own message, and
+    /// that only ends the process with `exit_code`. Nothing more is displayed for it.
+    pub fn silent(exit_code: u8) -> Self {
+        Self::error(Message::new(String::new(), String::new())).with_exit_code(exit_code)
+    }
+
+    /// Ends the process with `exit_code` instead of 1.
+    pub fn with_exit_code(mut self, exit_code: u8) -> Self {
+        self.exit_code = exit_code;
+        self
     }
 }
 
@@ -290,4 +307,34 @@ async fn get_remote_inframap_serverless(
     .await?;
 
     Ok(reconciled_infra_map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_exits_with_1_unless_told_otherwise() {
+        let message = || Message::new("Run".to_string(), "failed".to_string());
+
+        assert_eq!(RoutineFailure::error(message()).exit_code, 1);
+        assert_eq!(
+            RoutineFailure::new(message(), anyhow::anyhow!("boom")).exit_code,
+            1
+        );
+        assert_eq!(
+            RoutineFailure::error(message()).with_exit_code(2).exit_code,
+            2
+        );
+    }
+
+    #[test]
+    fn a_silent_failure_has_an_exit_code_and_nothing_to_display() {
+        let failure = RoutineFailure::silent(2);
+
+        assert_eq!(failure.exit_code, 2);
+        assert!(failure.message.action.is_empty());
+        assert!(failure.message.details.is_empty());
+        assert!(failure.error.is_none());
+    }
 }

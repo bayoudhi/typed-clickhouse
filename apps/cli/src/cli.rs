@@ -539,6 +539,15 @@ pub async fn top_command_handler(
                     "generated".to_string(),
                 )))
             }
+            Some(GenerateCommand::Models { check }) => {
+                info!("Running generate models command");
+
+                let project = load_project(commands)?;
+
+                check_project_name(&project.name())?;
+
+                routines::generate_models::generate_models(&project, *check)
+            }
             None => Err(RoutineFailure::error(Message {
                 action: "Generate".to_string(),
                 details: "Please provide a subcommand".to_string(),

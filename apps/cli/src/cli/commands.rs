@@ -149,6 +149,12 @@ pub enum GenerateCommand {
         #[arg(long, default_value = "false")]
         save: bool,
     },
+    /// Generate tch.generated.ts from your model types
+    Models {
+        /// Write nothing; exit 1 if tch.generated.ts is missing or out of date
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 #[derive(Debug, Args)]
