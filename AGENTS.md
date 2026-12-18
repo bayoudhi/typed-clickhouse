@@ -110,9 +110,12 @@ users; the short version for contributors:
   the release workflow.
 - `OLD_PROJECT_CONFIG_FILE = "moose.config.toml"` — the fallback that keeps
   existing projects loading.
-- `@514labs/moose-lib` in `release.yaml`'s guard — a real, third-party
-  published package. The release fails if `packages/core/dist/` still refers to
-  it. Nothing else in the tree uses the name.
+- `@514labs/moose-lib` — a real, third-party published package. `release.yaml`
+  fails a release whose `packages/core/dist/` still refers to it, and
+  `.github/workflows/release.test.sh` pins that guard. The name also appears in
+  a stack-trace fixture (`packages/lib/tests/stackTrace.test.ts`), a packaging
+  assertion that core's tsup config no longer reads its `dist/`
+  (`packages/core/tests/packaging.test.ts`) and a comment in `flake.nix`.
 
 ## Release
 

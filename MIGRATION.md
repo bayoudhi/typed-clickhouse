@@ -30,7 +30,28 @@ project compiles with plain `tsc`.
 Nothing about your ClickHouse tables changes, so `typed-clickhouse plan` stays
 empty.
 
-### 1. Remove the plugin, ts-patch and typia
+### 1. Upgrade the packages to 0.4
+
+```bash
+npm install @typed-clickhouse/core@^0.4.0
+npm install -D @typed-clickhouse/cli@^0.4.0
+```
+
+Keep the two on the same version. Before it runs your code, the CLI compares
+its version with core's and stops on a difference:
+
+```
+Version mismatch: installed @typed-clickhouse/core is <core version>, but the CLI is <CLI version>. Please install @typed-clickhouse/core@<CLI version>.
+```
+
+The steps that follow need 0.4. A 0.3 CLI has no `generate models` command, and
+a 0.3 core does not take the `models` argument that step 6 adds.
+
+The CLI needs Node 20.16 or later, because the generator reads your types with
+TypeScript 7, which needs it. Core alone runs on Node 20. Raise the Node
+version of your CI and deploy images to match.
+
+### 2. Remove the plugin, ts-patch and typia
 
 Delete the two entries from the `plugins` array in `tsconfig.json`, and the
 array too if it is empty afterwards:
@@ -46,16 +67,22 @@ array too if it is empty afterwards:
  }
 ```
 
-Uninstall `ts-patch` and `typia`, take `ts-patch install` out of any `prepare`
-or `postinstall` script, and build with `tsc` wherever you built with `tspc`.
-If you wrote the longer path `@typed-clickhouse/core/dist/compilerPlugin.js`,
+Uninstall `ts-patch`, take `ts-patch install` out of any `prepare` or
+`postinstall` script, and build with `tsc` wherever you built with `tspc`. If
+you wrote the longer path `@typed-clickhouse/core/dist/compilerPlugin.js`,
 delete that entry too.
 
-Keep `ts-patch` and `typia` only if your own code calls typia functions, such
-as `typia.createValidate` in an API. That code still needs typia's transform,
-and typed-clickhouse no longer configures it for you.
+Uninstall `typia` as well, with two exceptions:
 
-### 2. Use TypeScript 6.0 or later
+- Keep it as a dev dependency if a model uses a typia tag other than `Format`,
+  `Type` or `Pattern`, such as `MinLength` or `Minimum`. Core does not ship
+  those, and the generator reads them from your typia install (step 7). Only
+  its types are used.
+- Keep it, and `ts-patch`, if your own code calls typia functions, such as
+  `typia.createValidate` in an API. That code still needs typia's transform,
+  and typed-clickhouse no longer configures it for you.
+
+### 3. Use TypeScript 6.0 or later
 
 ```bash
 npm install -D typescript@^6.0.0
@@ -69,7 +96,7 @@ TypeScript 6.0 deprecates some options older projects set, such as
 `"moduleResolution": "node"`. `tsc` reports them as TS5107 and says how to fix
 each one.
 
-### 3. Make tsconfig.json valid for TypeScript 7
+### 4. Make tsconfig.json valid for TypeScript 7
 
 The generator reads your project with the TypeScript 7 that ships with the CLI,
 whichever TypeScript compiles it, and it refuses a `tsconfig.json` that sets an
@@ -104,17 +131,17 @@ Your own `tsc` on TypeScript 7.1 does not (TS5108), and on 6.0 it reports
 TS5107, so switch `moduleResolution` to `bundler` or `nodenext` when you move
 it.
 
-### 4. Generate the models
+### 5. Generate the models
 
 ```bash
 npx typed-clickhouse generate models
 ```
 
 This writes `tch.generated.ts` to your source directory, `app/tch.generated.ts`
-by default. Commit it. You can run it before step 5: the generator finds your
+by default. Commit it. You can run it before step 6: the generator finds your
 tables and views even though they do not pass `models` yet.
 
-### 5. Pass each table and view its entry
+### 6. Pass each table and view its entry
 
 Add the entry as the last argument. An `OlapTable` now needs its config
 argument too: pass `{}` if you had none.
@@ -142,7 +169,9 @@ the same edit. Run `db pull` again, or edit them by hand. From 0.4 it writes
 "./tch.generated"` (`.js` at the end in an ES module project), and reminds you
 to run `generate models`.
 
-### 6. Import `tags` from core
+### 7. Import `tags` from core
+
+For the tags core ships, change the import:
 
 ```diff
 -import { tags } from "typia";
@@ -157,13 +186,26 @@ works and the two are interchangeable. It is type-only: with
 `verbatimModuleSyntax` you must write `import type`. `tags.Format.Value` and
 `tags.TagBase.IProps` are not provided.
 
-core does not ship typia's other tags (`MinLength`, `Minimum` and the rest).
-If you import them from your own typia install, the generator still reads them:
-a tag whose check is an expression over `$input` is honoured. A tag that
-calls a typia helper that is not ported, such as `UniqueItems`, fails with
-`unsupported tag <kind> on <property>`.
+Core does not ship typia's other tags (`MinLength`, `Minimum` and the rest).
+If a model uses one, keep typia as a dev dependency (step 2) and keep a
+type-only import of it for those tags, next to core's:
 
-### 7. Check the file in CI
+```typescript
+import type { tags } from "@typed-clickhouse/core";
+import type { tags as typiaTags } from "typia";
+
+export interface Account {
+  id: string & tags.Format<"uuid">;
+  name: string & typiaTags.MinLength<2>;
+  seats: number & typiaTags.Minimum<1>;
+}
+```
+
+The generator still reads them: a tag whose check is an expression over
+`$input` is honoured. A tag that calls a typia helper that is not ported, such
+as `UniqueItems`, fails with `unsupported tag <kind> on <property>`.
+
+### 8. Check the file in CI
 
 ```bash
 npx typed-clickhouse generate models --check
@@ -175,7 +217,7 @@ file themselves before they compile, and so does `build`, in the copy of the
 project it packages rather than in your tree. Plain `tsc` and your application
 do not, so this is the step that stops a stale file from shipping.
 
-### 8. Stop using `WebApp`
+### 9. Stop using `WebApp`
 
 `WebApp` is removed, with `getWebApp` and `getWebApps`. Serve HTTP with your
 own framework.
