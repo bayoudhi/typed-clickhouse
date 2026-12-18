@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { main } from "../src/bin/tch-build-main";
 import {
   installed,
-  installTypeScript,
+  installOrSkip,
   linkLibrary,
   NODE_TYPES,
   removeInstalledTypeScripts,
@@ -339,19 +339,9 @@ export type EventRow = Omit<Base, "x">;
   });
 
   describe("with the project's own TypeScript", function () {
-    let offline = false;
     before(function () {
       this.timeout(600000);
-      try {
-        installTypeScript("6.0.3");
-        installTypeScript("5.9.3");
-      } catch (e) {
-        offline = true;
-        process.stderr.write(
-          `tch-build: skipping the project-TypeScript tests, the npm registry cannot be reached (${(e as Error).message.split("\n")[0]})\n`,
-        );
-      }
-      if (offline) this.skip();
+      installOrSkip(this, ["6.0.3", "5.9.3"]);
     });
 
     after(removeInstalledTypeScripts);

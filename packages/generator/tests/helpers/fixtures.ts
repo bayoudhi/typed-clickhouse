@@ -166,6 +166,46 @@ export function installTypeScript(version: string): void {
   installed.set(version, path.join(prefix, "node_modules/typescript"));
 }
 
+/**
+ * Whether the run is a CI one: `CI` is set, to anything but empty, `false` or
+ * `0` (GitHub Actions sets `CI=true`).
+ */
+const inCi = (): boolean => {
+  const ci = process.env.CI;
+  return ci !== undefined && ci !== "" && ci !== "false" && ci !== "0";
+};
+
+/**
+ * What {@link installOrSkip} takes of a mocha context: `this` in a hook.
+ * `skip` throws in mocha, which ends the hook.
+ */
+export interface Skippable {
+  skip(): unknown;
+}
+
+/**
+ * Installs each of `versions` with `install`, for a `before` hook that needs
+ * them. When an install fails, the hook fails in CI, where a missing proof
+ * must not pass as a pending test: the error is rethrown. Elsewhere it
+ * prints the error's first line on stderr and skips the hook's tests, as a
+ * developer without a network would want.
+ */
+export function installOrSkip(
+  context: Skippable,
+  versions: readonly string[],
+  install: (version: string) => void = installTypeScript,
+): void {
+  try {
+    for (const version of versions) install(version);
+  } catch (e) {
+    if (inCi()) throw e;
+    process.stderr.write(
+      `skipping the tests that need TypeScript ${versions.join(", ")}: ${(e as Error).message.split("\n")[0]}\n`,
+    );
+    context.skip();
+  }
+}
+
 /** Removes every TypeScript {@link installTypeScript} installed. */
 export function removeInstalledTypeScripts(): void {
   for (const typescriptDir of installed.values()) {

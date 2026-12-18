@@ -8,7 +8,7 @@ import { GeneratorError } from "../src/errors";
 import { generateModels } from "../src/generate";
 import {
   installed,
-  installTypeScript,
+  installOrSkip,
   LIB_ENTRY,
   linkLibrary,
   loadModels,
@@ -815,18 +815,9 @@ export interface EventRow {
 });
 
 describe("generateModels, compiled with the project's own TypeScript", function () {
-  let offline = false;
   before(function () {
     this.timeout(300000);
-    try {
-      installTypeScript("6.0.3");
-    } catch (e) {
-      offline = true;
-      process.stderr.write(
-        `generate: skipping the TypeScript 6.0 compile, the npm registry cannot be reached (${(e as Error).message.split("\n")[0]})\n`,
-      );
-    }
-    if (offline) this.skip();
+    installOrSkip(this, ["6.0.3"]);
   });
 
   after(removeInstalledTypeScripts);
