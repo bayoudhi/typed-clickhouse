@@ -229,6 +229,28 @@ describe("generated metadata", () => {
       );
     });
 
+    it("says why the target table it made cannot validate a record", () => {
+      const view = new MaterializedView<Row>(
+        { ...base, targetTable: { name: "agg" } },
+        testView("agg_mv", columns),
+      );
+      const message =
+        'Table "agg" has no validators: it is a materialized view\'s target table, which is not validated.';
+
+      expect(() => view.targetTable.validateRecord({ id: "a" })).to.throw(
+        Error,
+        message,
+      );
+      expect(() => view.targetTable.isValidRecord({ id: "a" })).to.throw(
+        Error,
+        message,
+      );
+      expect(() => view.targetTable.assertValidRecord({ id: "a" })).to.throw(
+        Error,
+        message,
+      );
+    });
+
     it("uses a target table that is already built", () => {
       const target = new OlapTable<Row>(
         "agg",

@@ -1151,24 +1151,9 @@ const loadIndex = async () => {
     await loadModule(indexPath);
   } catch (error) {
     let hint: string | undefined;
-    let includeDetails = true;
     const details = error instanceof Error ? error.message : String(error);
 
-    // Check for typia configuration errors
-    if (
-      details.includes("no transform has been configured") ||
-      details.includes("NoTransformConfigurationError")
-    ) {
-      hint =
-        "🔴 Typia Transformation Error\n\n" +
-        "This is likely a bug in the library. The Typia type transformer failed to process your code.\n\n" +
-        "Please report this issue with the stack trace below and the file " +
-        "being processed.\n\n";
-      includeDetails = false;
-    } else if (
-      details.includes("ERR_REQUIRE_ESM") ||
-      details.includes("ES Module")
-    ) {
+    if (details.includes("ERR_REQUIRE_ESM") || details.includes("ES Module")) {
       hint =
         "The file or its dependencies are ESM-only. Switch to packages that dual-support CJS & ESM, or upgrade to Node 22.12+. " +
         "If you must use Node 20, you may try Node 20.19\n\n";
@@ -1177,9 +1162,8 @@ const loadIndex = async () => {
     if (hint === undefined) {
       throw error;
     } else {
-      const errorMsg = includeDetails ? `${hint}${details}` : hint;
       const cause = error instanceof Error ? error : undefined;
-      throw new Error(errorMsg, { cause });
+      throw new Error(`${hint}${details}`, { cause });
     }
   }
 };

@@ -928,8 +928,8 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
   }
 
   /**
-   * Validates a single record using typia's comprehensive type checking.
-   * This provides the most accurate validation as it uses the exact TypeScript type information.
+   * Validates a single record with the validators compiled from the table's
+   * generated metadata, which describe its row type exactly.
    *
    * @param record The record to validate
    * @returns Validation result with detailed error information
@@ -939,7 +939,7 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
     data?: T;
     errors?: string[];
   } {
-    // Use injected typia validator if available
+    // The validators compiled from the generated metadata, when the table has them
     if (this.validators?.validate) {
       try {
         const result = this.validators.validate(record);
@@ -958,11 +958,13 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
       }
     }
 
-    throw new Error("No typia validator found");
+    throw new Error(
+      `Table "${this.name}" has no validators: it is a materialized view's target table, which is not validated.`,
+    );
   }
 
   /**
-   * Type guard function using typia's is() function.
+   * Type guard built from the table's generated metadata.
    * Provides compile-time type narrowing for TypeScript.
    *
    * @param record The record to check
@@ -973,12 +975,15 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
       return this.validators.is(record);
     }
 
-    throw new Error("No typia validator found");
+    throw new Error(
+      `Table "${this.name}" has no validators: it is a materialized view's target table, which is not validated.`,
+    );
   }
 
   /**
    * Assert that a record matches type T, throwing detailed errors if not.
-   * Uses typia's assert() function for the most detailed error reporting.
+   * Uses the assert function compiled from the table's generated metadata, for
+   * the most detailed error reporting.
    *
    * @param record The record to assert
    * @returns The validated and typed record
@@ -989,7 +994,9 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
       return this.validators.assert(record);
     }
 
-    throw new Error("No typia validator found");
+    throw new Error(
+      `Table "${this.name}" has no validators: it is a materialized view's target table, which is not validated.`,
+    );
   }
 
   /**
@@ -1050,7 +1057,7 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
 
   /**
    * Validates an array of records with comprehensive error reporting.
-   * Uses the most appropriate validation method available (typia or basic).
+   * Uses the validators compiled from the table's generated metadata.
    *
    * @param data Array of records to validate
    * @returns Detailed validation results
@@ -1069,7 +1076,7 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
       const record = data[i];
 
       try {
-        // Fast path: use typia's is() function first for type checking
+        // Fast path: the compiled is() check first
         if (this.isValidRecord(record)) {
           valid.push(this.mapToClickhouseRecord(record));
         } else {
@@ -1617,8 +1624,8 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
    * - Optimized ClickHouse settings for large datasets
    * - Reduced memory allocations and object creation
    *
-   * Uses advanced typia validation when available for comprehensive type checking,
-   * with fallback to basic validation for compatibility.
+   * Validates each record with the validators compiled from the table's generated
+   * metadata, for comprehensive type checking.
    *
    * The ClickHouse client is memoized and reused across multiple insert calls for better performance.
    * If the configuration changes, a new client will be automatically created.
@@ -1635,7 +1642,7 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
    * // Create an OlapTable instance (`models` is the generated file's export)
    * const userTable = new OlapTable<User>('users', {}, models.users);
    *
-   * // Insert with comprehensive typia validation
+   * // Insert with comprehensive validation
    * const result1 = await userTable.insert([
    *   { id: 1, name: 'John', email: 'john@example.com' },
    *   { id: 2, name: 'Jane', email: 'jane@example.com' }
@@ -1655,7 +1662,7 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
    * const result4 = await userTable.insert(mixedData, {
    *   strategy: 'isolate',
    *   allowErrorsRatio: 0.1,
-   *   validate: true  // Use typia validation (default)
+   *   validate: true  // Validate each record (default)
    * });
    *
    * // Optional: Clean up connection when completely done
