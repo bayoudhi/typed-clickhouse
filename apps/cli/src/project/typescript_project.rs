@@ -29,15 +29,16 @@ impl Default for TypescriptProject {
                 ("tch".to_string(), "typed-clickhouse".to_string()),
                 ("build".to_string(), "typed-clickhouse build".to_string()),
             ]),
-            dependencies: HashMap::from([
-                ("typescript".to_string(), "^5.7.0".to_string()),
-                ("@typed-clickhouse/core".to_string(), "latest".to_string()),
-                ("ts-patch".to_string(), "^3.3.0".to_string()),
-                ("typia".to_string(), "^7.6.0".to_string()),
-            ]),
+            dependencies: HashMap::from([(
+                "@typed-clickhouse/core".to_string(),
+                "latest".to_string(),
+            )]),
+            // The project's own compiler: `typed-clickhouse build` needs TypeScript 6.0 or later.
+            // The generator runs on its own TypeScript 7, so nothing else patches the compiler.
             dev_dependencies: HashMap::from([
                 ("@typed-clickhouse/cli".to_string(), "latest".to_string()),
                 ("@types/node".to_string(), "^20.12.12".to_string()),
+                ("typescript".to_string(), "^6.0.0".to_string()),
             ]),
             additional_fields: HashMap::new(),
         }
@@ -57,5 +58,45 @@ impl TypescriptProject {
 
     pub fn main_file(&self) -> &str {
         TYPESCRIPT_MAIN_FILE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_projects_need_no_compiler_plugin() {
+        let project = TypescriptProject::default();
+
+        for removed in ["ts-patch", "typia"] {
+            assert!(
+                !project.dependencies.contains_key(removed)
+                    && !project.dev_dependencies.contains_key(removed),
+                "{removed} is not a dependency of a new project"
+            );
+        }
+        assert_eq!(
+            project
+                .dev_dependencies
+                .get("typescript")
+                .map(String::as_str),
+            Some("^6.0.0"),
+            "the project's own compiler is a dev dependency, TypeScript 6.0 or later"
+        );
+        assert!(
+            !project.dependencies.contains_key("typescript"),
+            "typescript is not left in dependencies"
+        );
+        assert_eq!(
+            project
+                .dependencies
+                .get("@typed-clickhouse/core")
+                .map(String::as_str),
+            Some("latest")
+        );
+        assert!(project
+            .dev_dependencies
+            .contains_key("@typed-clickhouse/cli"));
     }
 }

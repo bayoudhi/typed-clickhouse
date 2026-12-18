@@ -224,7 +224,7 @@ fn std_field_type_to_typescript_field_mapper(
                     .collect::<Result<Vec<InterfaceField>, TypescriptGeneratorError>>()?,
             })))
         }
-        // add typia tag when we want to fully support UUID or Date
+        // add a core `tags` tag (`tags.Format<"uuid">`) when we want to fully support UUID or Date
         ColumnType::Uuid => Ok(InterfaceFieldType::String),
         ColumnType::Date => Ok(InterfaceFieldType::String),
         ColumnType::Date16 => Ok(InterfaceFieldType::String),

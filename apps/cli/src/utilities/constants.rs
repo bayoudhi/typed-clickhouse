@@ -98,6 +98,9 @@ pub const PYTHON_MAIN_FILE: &str = "main.py";
 pub const TYPESCRIPT_MAIN_FILE: &str = "index.ts";
 pub const PYTHON_EXTERNAL_FILE: &str = "external_models.py";
 pub const TYPESCRIPT_EXTERNAL_FILE: &str = "externalModels.ts";
+/// The module `typed-clickhouse generate models` writes to `<source dir>/tch.generated.ts`,
+/// as a file next to it imports it: no extension.
+pub const TYPESCRIPT_GENERATED_MODELS_MODULE: &str = "tch.generated";
 
 pub const WORKFLOW_TYPE: &str = "ScriptWorkflow";
 pub const PYTHON_TASK_QUEUE: &str = "python-script-queue";

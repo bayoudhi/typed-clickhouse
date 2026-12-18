@@ -4,7 +4,7 @@ use crate::framework::core::infrastructure::table::Table;
 use crate::framework::core::infrastructure_map::InfrastructureMap;
 use crate::framework::core::partial_infrastructure_map::LifeCycle;
 use crate::framework::languages::SupportedLanguages;
-use crate::framework::typescript::generate::tables_to_typescript;
+use crate::framework::typescript::generate::{generated_models_import_path, tables_to_typescript};
 use crate::infrastructure::olap::clickhouse::remote::ClickHouseRemote;
 use crate::infrastructure::olap::clickhouse::{create_readonly_client, ConfiguredDBClient};
 use crate::infrastructure::olap::OlapOperations;
@@ -13,6 +13,7 @@ use crate::utilities::constants::TYPESCRIPT_EXTERNAL_FILE;
 use clickhouse::Client;
 use std::borrow::Cow;
 use std::io::Write;
+use std::path::Path;
 use tracing::debug;
 
 // Shared helpers
@@ -89,6 +90,7 @@ fn write_external_models_file(
     language: SupportedLanguages,
     tables: &[Table],
     file_path: Option<&str>,
+    project_root: &Path,
     source_dir: &str,
 ) -> Result<(), RoutineFailure> {
     let file = match (language, file_path) {
@@ -99,8 +101,14 @@ fn write_external_models_file(
     };
     match language {
         SupportedLanguages::Typescript => {
-            let table_definitions =
-                tables_to_typescript(tables, Some(LifeCycle::ExternallyManaged));
+            // The file imports `models` from `<source dir>/tch.generated.ts`, from wherever it is written.
+            let models_import_path =
+                generated_models_import_path(project_root, source_dir, Path::new(&*file));
+            let table_definitions = tables_to_typescript(
+                tables,
+                Some(LifeCycle::ExternallyManaged),
+                &models_import_path,
+            );
             let header = "// AUTO-GENERATED FILE. DO NOT EDIT.\n// This file will be replaced when you run `typed-clickhouse db pull`.";
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
@@ -228,6 +236,7 @@ async fn db_pull_with_client(
         project.language,
         &tables_for_external_file,
         file_path,
+        &project.project_location,
         &project.source_dir,
     )?;
 
@@ -238,6 +247,46 @@ async fn db_pull_with_client(
             details: format!("refreshed ({} table(s))", tables_for_external_file.len()),
         }
     );
+    // The pulled code passes each table its entry of `models`, which `generate models` writes: it
+    // does not type-check until `tch.generated.ts` exists and holds these tables.
+    show_message!(
+        MessageType::Info,
+        Message {
+            action: "Next".to_string(),
+            details: "run `typed-clickhouse generate models` to write tch.generated.ts, which the \
+                      pulled models import"
+                .to_string(),
+        }
+    );
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_models_file_imports_models_relative_to_where_it_is_written() {
+        let project = tempfile::tempdir().unwrap();
+        let nested = project.path().join("app/db");
+        std::fs::create_dir_all(&nested).unwrap();
+        let file = nested.join("external.ts");
+
+        write_external_models_file(
+            SupportedLanguages::Typescript,
+            &[],
+            file.to_str(),
+            project.path(),
+            "app",
+        )
+        .unwrap();
+
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            written.contains("import { models } from \"../tch.generated\";"),
+            "the file is one directory below tch.generated.ts. Got: {written}"
+        );
+        assert!(!written.contains("typia"));
+    }
 }
