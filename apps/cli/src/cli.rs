@@ -542,9 +542,11 @@ pub async fn top_command_handler(
             Some(GenerateCommand::Models { check }) => {
                 info!("Running generate models command");
 
-                let project = load_project(commands)?;
+                // Exit 1 means "stale" for this command, so a failure to even start (no project,
+                // unreadable config, bad name) exits 2, the code for an error.
+                let project = load_project(commands).map_err(|e| e.with_exit_code(2))?;
 
-                check_project_name(&project.name())?;
+                check_project_name(&project.name()).map_err(|e| e.with_exit_code(2))?;
 
                 routines::generate_models::generate_models(&project, *check)
             }
