@@ -71,6 +71,10 @@ export {
 } from "./dataModels/types";
 export type { Insertable } from "./dataModels/types";
 
+// The tags a model puts on a field (`string & tags.Format<"uuid">`). A type-only
+// namespace: it adds nothing to the runtime exports.
+export type { tags } from "./dataModels/tags";
+
 export type { ApiUtil, ConsumptionUtil } from "./consumption-apis/helpers";
 
 export * from "./sqlHelpers";

@@ -76,14 +76,10 @@
   },
   "peerDependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
-    "tsconfig-paths": "^4.2.0",
-    "typia": "^9.6.1"
+    "tsconfig-paths": "^4.2.0"
   },
   "peerDependenciesMeta": {
     "tsconfig-paths": {
-      "optional": false
-    },
-    "typia": {
       "optional": false
     },
     "@modelcontextprotocol/sdk": {

@@ -4,3 +4,7 @@ apps/cli/tests/test_project
 
 pnpm-lock.yaml
 docker-compose.yml.hbs
+# Copied unchanged from typia 9.7.2 and @samchon/openapi 4.7.2 (see each file header)
+packages/lib/src/dataModels/tags.ts
+packages/lib/src/utilities/isTuple.ts
+packages/lib/src/consumption-apis/iValidation.ts

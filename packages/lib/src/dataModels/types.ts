@@ -1,5 +1,4 @@
-import { Pattern, TagBase } from "typia/lib/tags";
-import { tags } from "typia";
+import type { Pattern, tags, TagBase } from "./tags";
 
 export type ClickHousePrecision<P extends number> = {
   _clickhouse_precision?: P;

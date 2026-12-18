@@ -5,7 +5,7 @@
  * interface, and the 0.4.0 parity test builds the same tables from generated
  * metadata. Every field type below is one the validators have to get right.
  */
-import { tags } from "typia";
+import type { tags } from "../../src/dataModels/tags";
 import type {
   ClickHouseAlias,
   ClickHouseDefault,

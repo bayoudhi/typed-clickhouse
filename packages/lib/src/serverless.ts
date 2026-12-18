@@ -106,6 +106,10 @@ export type {
   ClickHouseMultiPolygon,
 } from "./dataModels/types";
 
+// The tags a model puts on a field (`string & tags.Format<"uuid">`). A type-only
+// namespace: it adds nothing to the runtime exports.
+export type { tags } from "./dataModels/tags";
+
 // Re-export types and utilities from commons (pure TS, no native deps).
 // ACKs, MAX_RETRIES_PRODUCER, and RETRY_FACTOR_PRODUCER are leftover
 // producer-tuning constants; they carry no native dependency themselves.

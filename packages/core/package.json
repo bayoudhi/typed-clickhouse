@@ -1,7 +1,7 @@
 {
   "name": "@typed-clickhouse/core",
   "version": "0.1.0",
-  "description": "Type-safe, code-first ClickHouse schema, migrations and query layer for TypeScript. Declare tables and views as types (OlapTable, View, MaterializedView) and a compiler plugin derives the ClickHouse schema at build time. No native dependencies, so it also runs on AWS Lambda and edge runtimes.",
+  "description": "Type-safe, code-first ClickHouse schema, migrations and query layer for TypeScript. Declare tables and views as types (OlapTable, View, MaterializedView) and a generator derives the ClickHouse schema from them. No native dependencies, so it also runs on AWS Lambda and edge runtimes.",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
@@ -52,8 +52,6 @@
     "ddl",
     "materialized-view",
     "orm",
-    "typia",
-    "compiler-plugin",
     "data-engineering",
     "serverless",
     "lambda",
@@ -77,14 +75,6 @@
     "tsup": "^8.4.0",
     "typescript": "~5.9.2",
     "zod": "^3.0.0"
-  },
-  "peerDependencies": {
-    "typia": "^9.6.1"
-  },
-  "peerDependenciesMeta": {
-    "typia": {
-      "optional": true
-    }
   },
   "engines": {
     "node": ">=20.0.0"

@@ -101,6 +101,55 @@ describe("toValidationNode", function () {
     });
   });
 
+  it("gives core's own tags.Format and a local copy of typia's Format the same node", function () {
+    const own = onlyPropertyNode(`
+      import { tags } from "@typed-clickhouse/core";
+
+      export interface TestModel {
+        stamp: string & tags.Format<"date-time">;
+      }
+    `);
+
+    // typia 9.7.2's declarations, as a model that still imports them has them.
+    const copy = onlyPropertyNode(`
+      ${TAG_BASE}
+      type Format<Value extends "date-time" | "uuid"> = TagBase<{
+        target: "string";
+        kind: "format";
+        value: Value;
+        validate: \`$importInternal("isFormat\${PascalizeString<Value>}")($input)\`;
+        exclusive: ["format", "pattern"];
+        schema: { format: Value };
+      }>;
+      type PascalizeString<Key extends string> =
+        Key extends \`-\${infer R}\` ? \`\${PascalizeString<R>}\`
+        : Key extends \`\${infer _F}-\${infer _R}\` ? PascalizeSnakeString<Key>
+        : Capitalize<Key>;
+      type PascalizeSnakeString<Key extends string> =
+        Key extends \`-\${infer R}\` ? PascalizeSnakeString<R>
+        : Key extends \`\${infer F}\${infer M}-\${infer R}\`
+          ? \`\${Uppercase<F>}\${Lowercase<M>}\${PascalizeSnakeString<R>}\`
+        : Key extends \`\${infer F}\${infer R}\` ? \`\${Uppercase<F>}\${Lowercase<R>}\`
+        : Key;
+
+      export interface TestModel {
+        stamp: string & Format<"date-time">;
+      }
+    `);
+
+    expect(own).to.deep.equal({
+      kind: "string",
+      tags: [
+        {
+          kind: "internal",
+          name: "isFormatDateTime",
+          expected: 'string & Format<"date-time">',
+        },
+      ],
+    });
+    expect(own).to.deep.equal(copy);
+  });
+
   it('gives ClickHouseInt<"int8"> one expression over $input', function () {
     const node = onlyPropertyNode(`
       import { ClickHouseInt } from "@typed-clickhouse/core";
