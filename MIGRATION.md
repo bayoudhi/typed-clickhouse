@@ -23,8 +23,9 @@ later in step 1 and go straight there.
 0.4.1 changes what `typed-clickhouse generate models` writes to
 `tch.generated.ts`, and nothing you write. Each table's yes/no row check is now
 generated as code in the file, so a valid row is checked without walking the
-validation tree, and the columns are written compactly, which makes the file
-smaller. The verdicts are the same as in 0.4.0, and your tables do not change:
+validation tree, and the columns are written compactly, which offsets the added
+checks: the release gates the file at no bigger than 0.4.0's on its size
+fixture. The verdicts are the same as in 0.4.0, and your tables do not change:
 `typed-clickhouse plan` stays empty.
 
 ### 1. Upgrade the packages and generate again
