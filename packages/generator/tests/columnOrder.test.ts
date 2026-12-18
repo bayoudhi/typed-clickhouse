@@ -2,7 +2,7 @@ import { expect } from "chai";
 import * as path from "node:path";
 import { isInterfaceDeclaration, isTypeAliasDeclaration } from "typescript/ast";
 import type { Checker, Type } from "typescript/sync";
-import { inDeclarationOrder } from "../src/columns/columnOrder";
+import { inSourceOrder } from "../src/columns/columnOrder";
 import { toColumns } from "../src/columns/typeConvert";
 import { withTempProject } from "./helpers/tempProject";
 
@@ -21,11 +21,22 @@ const ROW = `
   }
 `;
 
-/** Runs `fn` on the type named `name` in model.ts. */
-function withModelType<T>(
+const BASE_FILE = `export interface Base { base1: string; base2: number }`;
+
+// Child's own members come first, then the ones it inherits from Base
+const CHILD = `
+  import { Base } from "./base";
+  export interface Child extends Base {
+    own1: string;
+    own2: number;
+  }
+`;
+
+/** Runs `fn` on the types with these names in model.ts. */
+function withModelTypes<T>(
   files: Record<string, string>,
-  name: string,
-  fn: (type: Type, checker: Checker) => T,
+  names: readonly string[],
+  fn: (types: Type[], checker: Checker) => T,
 ): T {
   return withTempProject(
     { ...files, "tsconfig.json": TSCONFIG },
@@ -34,99 +45,130 @@ function withModelType<T>(
         path.join(root, "model.ts"),
       );
       if (sourceFile === undefined) throw new Error("model.ts not found");
-      const decl = sourceFile.statements.find(
-        (s) =>
-          (isInterfaceDeclaration(s) || isTypeAliasDeclaration(s)) &&
-          s.name.text === name,
-      );
-      if (!decl) throw new Error(`${name} not found`);
-      return fn(project.checker.getTypeAtLocation(decl), project.checker);
+      const types = names.map((name) => {
+        const decl = sourceFile.statements.find(
+          (s) =>
+            (isInterfaceDeclaration(s) || isTypeAliasDeclaration(s)) &&
+            s.name.text === name,
+        );
+        if (!decl) throw new Error(`${name} not found`);
+        return project.checker.getTypeAtLocation(decl);
+      });
+      return fn(types, project.checker);
     },
   );
 }
 
 /** The column names of `TestModel` in model.ts, in order. */
 function columnNames(files: Record<string, string>): string[] {
-  return withModelType(files, "TestModel", (type, checker) =>
+  return withModelTypes(files, ["TestModel"], ([type], checker) =>
     toColumns(type, checker, { allowIndexSignatures: false }).map(
       (c) => c.name,
     ),
   );
 }
 
+/** The column names of `TestModel = <model>`, next to Child and Base. */
+function childColumnNames(model: string): string[] {
+  return columnNames({
+    "base.ts": BASE_FILE,
+    "model.ts": `${CHILD} export type TestModel = ${model};`,
+  });
+}
+
+/** The column names of `TestModel = <model>`, next to Row. */
+function rowColumnNames(model: string): string[] {
+  return columnNames({
+    "model.ts": `${ROW} export type TestModel = ${model};`,
+  });
+}
+
 describe("column order of mapped types", function () {
-  it("orders Omit columns as the source interface declares them", function () {
-    expect(
-      columnNames({
-        "model.ts": `${ROW} export type TestModel = Omit<Row, "count">;`,
-      }),
-    ).to.deep.equal(["id", "createdAt", "zeta", "alpha", "label"]);
+  // The expected orders in this test and the next are the ones lib's
+  // toColumns returned on TypeScript 5.9. TypeScript 7.1 lists Child's
+  // mapped properties with Base's members first.
+  it("orders Partial, Required and Readonly like the interface they map", function () {
+    const childOrder = ["own1", "own2", "base1", "base2"];
+    expect(childColumnNames("Partial<Child>")).to.deep.equal(childOrder);
+    expect(childColumnNames("Readonly<Child>")).to.deep.equal(childOrder);
 
-    expect(
-      columnNames({
-        "model.ts": `${ROW} export type TestModel = Omit<Row, "alpha" | "zeta">;`,
-      }),
-    ).to.deep.equal(["id", "createdAt", "label", "count"]);
-  });
-
-  it("orders Pick columns by declaration, not by the key union", function () {
-    expect(
-      columnNames({
-        "model.ts": `${ROW} export type TestModel = Pick<Row, "zeta" | "id">;`,
-      }),
-    ).to.deep.equal(["id", "zeta"]);
-  });
-
-  it("keeps Partial in declaration order", function () {
-    expect(
-      columnNames({
-        "model.ts": `${ROW} export type TestModel = Partial<Row>;`,
-      }),
-    ).to.deep.equal(["id", "createdAt", "zeta", "alpha", "label", "count"]);
-  });
-
-  it("orders by position within a file, wherever the base is declared", function () {
-    const source = `
-      export interface Child extends Base {
-        own1: string;
-        own2: number;
-      }
+    // Base declared above Child, in the same file
+    const sameFile = `
       export interface Base {
         base1: string;
         base2: number;
       }
-      export type TestModel = Omit<Child, "own2">;
+      export interface Child extends Base {
+        own1?: string;
+        own2?: number;
+      }
+      export type TestModel = Required<Child>;
     `;
+    expect(columnNames({ "model.ts": sameFile })).to.deep.equal(childOrder);
 
-    expect(columnNames({ "model.ts": source })).to.deep.equal([
+    expect(rowColumnNames("Partial<Row>")).to.deep.equal([
+      "id",
+      "createdAt",
+      "zeta",
+      "alpha",
+      "label",
+      "count",
+    ]);
+  });
+
+  it("orders other mapped types over keyof like their source", function () {
+    expect(childColumnNames("{ [P in keyof Child]: boolean }")).to.deep.equal([
+      "own1",
+      "own2",
+      "base1",
+      "base2",
+    ]);
+
+    // `as` renames every key; each column still takes its source's place
+    expect(
+      childColumnNames("{ [K in keyof Child as `x_${K & string}`]: Child[K] }"),
+    ).to.deep.equal(["x_own1", "x_own2", "x_base1", "x_base2"]);
+  });
+
+  it("orders Omit and Pick columns like the type they take them from", function () {
+    // TypeScript 5.9's order here was the creation order of its key literals,
+    // so these orders are the generator's own rule, not lib's.
+    expect(childColumnNames(`Omit<Child, "own2">`)).to.deep.equal([
       "own1",
       "base1",
       "base2",
     ]);
+    expect(childColumnNames(`Pick<Child, "base2" | "own1">`)).to.deep.equal([
+      "own1",
+      "base2",
+    ]);
+    expect(
+      childColumnNames(`Pick<Partial<Child>, "base1" | "own1">`),
+    ).to.deep.equal(["own1", "base1"]);
+
+    expect(rowColumnNames(`Omit<Row, "count">`)).to.deep.equal([
+      "id",
+      "createdAt",
+      "zeta",
+      "alpha",
+      "label",
+    ]);
+    expect(rowColumnNames(`Omit<Row, "alpha" | "zeta">`)).to.deep.equal([
+      "id",
+      "createdAt",
+      "label",
+      "count",
+    ]);
+    expect(rowColumnNames(`Pick<Row, "zeta" | "id">`)).to.deep.equal([
+      "id",
+      "zeta",
+    ]);
   });
 
-  it("orders across files by the program's file order", function () {
-    // An imported file comes before the file importing it in the program, so
-    // the base's columns come first.
-    const files = {
-      "base.ts": `export interface Base { base1: string; base2: number }`,
-      "model.ts": `
-        import { Base } from "./base";
-        export interface Child extends Base {
-          own1: string;
-          own2: number;
-        }
-        export type TestModel = Omit<Child, "own2">;
-      `,
-    };
-
-    expect(columnNames(files)).to.deep.equal(["base1", "base2", "own1"]);
-  });
-
-  it("leaves an interface in TypeScript's order, inherited members last", function () {
+  it("leaves an interface in the checker's order, inherited members last", function () {
     // Not a mapped type, so not reordered: lib gave this order too.
     const files = {
-      "base.ts": `export interface Base { base1: string; base2: number }`,
+      "base.ts": BASE_FILE,
       "model.ts": `
         import { Base } from "./base";
         export interface TestModel extends Base {
@@ -144,9 +186,9 @@ describe("column order of mapped types", function () {
     ]);
   });
 
-  it("keeps TypeScript's order when a property has no declaration", function () {
-    // These keys come from a string literal union, so no property has a
-    // declaration to order by. a, b, c is TypeScript 7.1's order, not ours.
+  it("keeps the checker's order when the keys come from a literal union", function () {
+    // There is no type to take an order from. a, b, c is TypeScript 7.1's
+    // order, not ours; TypeScript 5.9 gave b, a, c.
     expect(
       columnNames({
         "model.ts": `export type TestModel = { [K in "b" | "a" | "c"]: number };`,
@@ -154,15 +196,16 @@ describe("column order of mapped types", function () {
     ).to.deep.equal(["a", "b", "c"]);
   });
 
-  it("restores declaration order whatever order TypeScript lists the properties in", function () {
-    // TypeScript 7.1 already lists these properties in declaration order, so
-    // this hands them over reversed, as a later release might.
-    const names = withModelType(
+  it("puts properties in the source's order whatever order they arrive in", function () {
+    // TypeScript 7.1 already lists Omit<Row, "count"> in Row's order, so this
+    // hands the properties over reversed, as a later release might.
+    const names = withModelTypes(
       { "model.ts": `${ROW} export type TestModel = Omit<Row, "count">;` },
-      "TestModel",
-      (type, checker) => {
-        const reversed = [...checker.getPropertiesOfType(type)].reverse();
-        return inDeclarationOrder(reversed, checker)?.map((p) => p.name);
+      ["TestModel", "Row"],
+      ([model, row], checker) => {
+        const reversed = [...checker.getPropertiesOfType(model)].reverse();
+        const source = checker.getPropertiesOfType(row);
+        return inSourceOrder(reversed, source, checker)?.map((p) => p.name);
       },
     );
 
