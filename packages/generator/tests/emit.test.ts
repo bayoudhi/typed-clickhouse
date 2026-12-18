@@ -359,6 +359,30 @@ describe("emitGeneratedFile", function () {
     expect(output).to.include('  readonly "b": GeneratedTable<$tch0_2>;');
   });
 
+  it("aliases a row type named like a global the file's checks use: Array, BigInt, Date, JSON, Math, Object", function () {
+    // An `import type` of one of these names takes it from the global in
+    // the whole file: `instanceof Date` is then TS1361.
+    const globals = ["Array", "BigInt", "Date", "JSON", "Math", "Object"];
+    const output = emitGeneratedFile(
+      globals.map((name) =>
+        table(name.toLowerCase(), {
+          name,
+          file: at("app", `${name.toLowerCase()}.ts`),
+        }),
+      ),
+      { generatedFilePath: GENERATED, esm: false },
+    );
+    for (const name of globals) {
+      const file = name.toLowerCase();
+      expect(output).to.include(
+        `import type { ${name} as ${name}_2 } from "./${file}";`,
+      );
+      expect(output).to.include(
+        `  readonly "${file}": GeneratedTable<${name}_2>;`,
+      );
+    }
+  });
+
   it("esm imports: ends type imports in .js when esm is set", function () {
     const entries = [
       table("events", { name: "EventRow", file: at("app", "models.ts") }),

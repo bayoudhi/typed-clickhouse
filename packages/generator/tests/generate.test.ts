@@ -318,6 +318,59 @@ export const ${key} = new OlapTable<Row>("${key}", {}, models.${key});
     );
   });
 
+  it("row types named like the globals the checks use are aliased, and the file still compiles", function () {
+    // `EventRow` makes the file use Array, BigInt, Date, JSON, Math and
+    // Object; a class of each name, each an import in the file, must not take
+    // the name from the global (TS1361).
+    const globals = ["Array", "BigInt", "Date", "JSON", "Math", "Object"];
+    const events = `import type { ClickHouseJson, tags } from "@typed-clickhouse/core";
+import { OlapTable } from "@typed-clickhouse/core";
+import { models } from "./tch.generated";
+
+export interface EventRow {
+  id: string & tags.Format<"uuid">;
+  n: number & tags.Type<"uint32">;
+  at: Date;
+  extra: { pair: [string, ...number[]]; big: 10n; scores: Record<string, number> } & ClickHouseJson;
+}
+
+export const events = new OlapTable<EventRow>("events", { orderByFields: ["id"] }, models.events);
+`;
+    const classTable = (
+      name: string,
+    ) => `import { OlapTable } from "@typed-clickhouse/core";
+import { models } from "./tch.generated";
+
+export class ${name} {
+  id!: string;
+}
+
+export const t_${name.toLowerCase()} = new OlapTable<${name}>("t_${name.toLowerCase()}", { orderByFields: ["id"] }, models.t_${name.toLowerCase()});
+`;
+    withTempDir(
+      {
+        "tsconfig.json": tsconfig(STRICTEST, { include: ["app"] }),
+        "app/events.ts": events,
+        ...Object.fromEntries(
+          globals.map((name) => [
+            `app/${name.toLowerCase()}.ts`,
+            classTable(name),
+          ]),
+        ),
+      },
+      (root) => {
+        generateModels({ projectRoot: root, check: false });
+        const generated = readGenerated(root);
+        for (const name of globals) {
+          expect(generated).to.include(
+            `import type { ${name} as ${name}_2 } from "./${name.toLowerCase()}";\n`,
+          );
+        }
+        expect(generatedFileDiagnostics(root)).to.deep.equal([]);
+      },
+    );
+  });
+
   it("check: reports a model edit as stale and leaves the file untouched", function () {
     withTempDir(PROJECT, (root) => {
       generateModels({ projectRoot: root, check: false });

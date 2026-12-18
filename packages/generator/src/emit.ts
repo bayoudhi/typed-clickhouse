@@ -45,14 +45,25 @@ const HEADER =
 const CORE = "@typed-clickhouse/core";
 
 /**
- * Names the generated file declares or imports itself: a row type's import
- * never takes them, nor a helper's name (see {@link isHelperName}).
+ * Names the generated file declares or imports itself, and the globals its
+ * code calls: a row type's import never takes them, nor a helper's name (see
+ * {@link isHelperName}). An `import type` of `Date` takes the name from the
+ * global in the whole file, and `instanceof Date` then fails to compile
+ * (TS1361). The globals are those the checks (`checks.ts`) and the file's own
+ * values (`JSON.parse`, `BigInt`) write: add one here when either starts to
+ * use another.
  */
 const RESERVED_NAMES: ReadonlySet<string> = new Set([
+  "Array",
+  "BigInt",
+  "Date",
   "GeneratedTable",
   "GeneratedView",
   "generatedChecks",
+  "JSON",
+  "Math",
   "models",
+  "Object",
 ]);
 
 /** Lines up to this width hold a value on one line. */
