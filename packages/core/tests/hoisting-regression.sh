@@ -1,22 +1,35 @@
 #!/usr/bin/env bash
-# Reproduces the duplicate-typescript failure that the bundle-level
-# import_typescript1..7 reassignment used to paper over.
+# Builds the fixture app with `tch-build` in a project laid out the way pnpm's
+# strict (isolated) node_modules does, with its own TypeScript 6.0.3, and checks
+# that nothing about that layout breaks the build.
 #
-# The plugin resolves `typescript` at module scope. If pnpm installs a second
-# copy beside the consumer's, ts-patch loads one instance and the plugin
-# compares against the other's SyntaxKind enums — every check fails, the
-# transform silently no-ops, and the user sees "Supply the type param T".
+# What can go wrong there:
+#   - core is installed from its published tarball, behind pnpm's symlinks, and
+#     must resolve for the generator (which reads the model types with the
+#     TypeScript 7 that ships with typed-clickhouse) and for the project's own
+#     compiler (6.0.3, a different major version) alike;
+#   - core's published declarations must type-check under 6.0: a regression
+#     that turns `tags` into a value there only shows up in an installed copy;
+#   - the build can succeed and still leave a project whose resources were
+#     never handed their generated metadata.
 #
-# Strict hoisting (node-linker=isolated) is the condition that surfaces it.
+# The generator is the bundled CLI (apps/cli-npm/dist), so build lib and the
+# cli first (pnpm build).
 set -euo pipefail
 cd "$(dirname "$0")"
+REPO=$(cd ../../.. && pwd)
+
+[ -f "$REPO/apps/cli-npm/dist/tch-build.js" ] || {
+  echo "FAIL: $REPO/apps/cli-npm/dist/tch-build.js is missing — run pnpm build first"
+  exit 1
+}
 
 PKG=$(cd .. && pnpm pack --pack-destination /tmp | tail -1)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-# Same layout as capture-baseline.sh: tch-runner's dmv2-serializer loads
-# ./dist/app/index.js, so the fixture is a the library app, not a loose module.
+# tch-runner's dmv2-serializer loads ./dist/app/index.js, so the fixture is
+# laid out as a typed-clickhouse app, not a loose module.
 cp -R fixtures/app fixtures/tsconfig.json "$WORK/"
 cd "$WORK"
 
@@ -25,17 +38,10 @@ cat > package.json <<'JSON'
   "name": "hoisting-fixture",
   "private": true,
   "dependencies": {
-    "typia": "^9.6.1",
-    "ts-patch": "^3.3.0",
-    "typescript": "5.8.3"
+    "typescript": "6.0.3"
   }
 }
 JSON
-
-# 5.8.3 is deliberately OUTSIDE this package's `~5.9.2` range. A consumer on a
-# satisfying version gets deduped to a single copy and the bug cannot appear;
-# only a conflicting version forces pnpm to install a second TypeScript, which
-# is the condition that produced "Supply the type param T".
 
 cat > .npmrc <<'RC'
 node-linker=isolated
@@ -48,33 +54,77 @@ pnpm install >/dev/null
 echo "typescript copies installed:"
 find node_modules/.pnpm -maxdepth 1 -name 'typescript@*' -type d | sed 's|.*/||'
 
+# A file that uses core's `tags` where a published type is needed and nothing
+# else: in type positions, outside any table. Core declares `tags` as a
+# namespace of types; if its published .d.ts ever makes it a value, each of
+# these stops being a type and tch-build fails to compile the project. The
+# golden fixture does not carry it, so the baseline stays what it is.
+cat > app/tags-usage.ts <<'TS'
+import { tags } from "@typed-clickhouse/core";
+
+export type Stamp = string & tags.Format<"date-time">;
+export type Count = number & tags.Type<"int32">;
+export type Prefixed = string & tags.Pattern<"^a">;
+export type Custom = string &
+  tags.TagBase<{ kind: "x"; target: "string"; value: undefined }>;
+TS
+
 set +e
-OUT=$(npx tch-tspc 2>&1)
+OUT=$(node "$REPO/apps/cli-npm/dist/tch-build.js" 2>&1)
 CODE=$?
 set -e
 
 echo "$OUT"
 
-if echo "$OUT" | grep -q "Supply the type param"; then
-  echo "FAIL: duplicate typescript instances — plugin did not transform"
-  exit 1
-fi
+# 1. It built: no errors from either TypeScript, the generator's or the
+#    project's.
 if [ $CODE -ne 0 ]; then
-  echo "FAIL: tch-tspc exited $CODE"
+  echo "FAIL: tch-build exited $CODE"
   exit 1
 fi
 
-# Compiling without error is necessary but not sufficient: the failure mode
-# this guards against is a SILENT no-op — the plugin runs, reports success and
-# emits the constructor calls untouched.
-#
-# "Float64" is a ClickHouse column type. It appears nowhere in the fixture
-# source (which says `count: number`); it exists in the output only because the
-# plugin derived a schema from the type parameter and injected it. Untransformed
-# output is ~1.4 KB, transformed is ~28 KB.
-if ! grep -q 'Float64' dist/app/index.js; then
-  echo "FAIL: compiled output carries no injected schema — transform no-opped"
+# 2. The generator ran on TypeScript 7, not on the project's 6.0.3: tch-build
+#    names the version it read the model types with.
+if ! echo "$OUT" | grep -q '^Read model types with TypeScript 7\.'; then
+  echo "FAIL: tch-build did not report reading the model types with TypeScript 7"
   exit 1
 fi
 
-echo "PASS: compiled cleanly under strict hoisting, transform applied"
+# 3. It generated the metadata. "Float64" is a ClickHouse column type. It
+#    appears nowhere in the fixture source (which says `count: number`); it is
+#    in the file only because the generator derived the columns from the row
+#    types.
+if [ ! -f app/tch.generated.ts ]; then
+  echo "FAIL: tch-build wrote no app/tch.generated.ts"
+  exit 1
+fi
+if ! grep -q 'Float64' app/tch.generated.ts; then
+  echo "FAIL: app/tch.generated.ts carries no columns — nothing was derived from the row types"
+  exit 1
+fi
+
+# 4. The compiled project holds no resource that was left without metadata.
+#    That message is core's own, thrown when a resource is constructed without
+#    its generated entry, so a grep of the compiled files proves little; the
+#    serializer loads the compiled app and constructs every resource, under
+#    this layout.
+if grep -rq 'has no generated metadata' dist; then
+  echo "FAIL: the compiled output mentions missing generated metadata"
+  exit 1
+fi
+set +e
+SERIALIZED=$(npx tch-runner dmv2-serializer 2>&1)
+SERIALIZER_CODE=$?
+set -e
+if echo "$SERIALIZED" | grep -q 'has no generated metadata'; then
+  echo "FAIL: a resource was constructed without its generated metadata:"
+  echo "$SERIALIZED"
+  exit 1
+fi
+if [ $SERIALIZER_CODE -ne 0 ]; then
+  echo "FAIL: tch-runner dmv2-serializer exited $SERIALIZER_CODE:"
+  echo "$SERIALIZED"
+  exit 1
+fi
+
+echo "PASS: built cleanly under strict hoisting on TypeScript 6.0.3, models generated by TypeScript 7"

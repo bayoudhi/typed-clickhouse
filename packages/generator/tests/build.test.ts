@@ -19,6 +19,12 @@ const TEMP_TSCONFIG = "tsconfig.tch-build.json";
 const tooOld = (version: string): string =>
   `typed-clickhouse 0.4.0 needs TypeScript 6.0 or later, found ${version}\n`;
 
+/**
+ * What a successful `tch-build` prints, and all it prints: the TypeScript the
+ * model types were read with. The hoisting regression greps for this line.
+ */
+const READ_WITH_TS7 = /^Read model types with TypeScript 7\.1\.\d+\n$/;
+
 const ROWS = `export interface EventRow {
   id: string;
   amount: number;
@@ -159,6 +165,7 @@ describe("tch-build", function () {
           fs.existsSync(path.join(root, ".tch/compiled/app/index.js")),
         ).to.equal(true);
         expect(compilerVersion(root, ".tch/compiled")).to.match(/^7\.1\./);
+        expect(result.stdout).to.match(READ_WITH_TS7);
         expect(
           readJson(path.join(root, ".tch/.compile-config.json")),
         ).to.deep.equal({ outDir: ".tch/compiled" });
@@ -239,6 +246,28 @@ describe("tch-build", function () {
           expect(index).to.include('from "./tables.js"');
         },
       );
+    });
+
+    it("compiles a project reached through a symlink, whatever $PWD says", function () {
+      this.timeout(180000);
+      // A shell that cd'ed through a symlink exports the symlinked path as
+      // $PWD, and TypeScript 7 (a Go program) takes its working directory from
+      // it, so `--rootDir .` must not be resolved against that path.
+      withTempDir(PROJECT, (root) => {
+        linkLibrary(root);
+        const link = `${root}-link`;
+        fs.symlinkSync(root, link, "dir");
+        try {
+          const result = tchBuild(link, [], { PWD: link });
+
+          expect(result.code, result.stdout + result.stderr).to.equal(0);
+          expect(
+            fs.existsSync(path.join(root, ".tch/compiled/app/index.js")),
+          ).to.equal(true);
+        } finally {
+          fs.unlinkSync(link);
+        }
+      });
     });
 
     it("does not take a TypeScript from NODE_PATH for the project's own", function () {
@@ -357,6 +386,9 @@ describe("tch-build", function () {
           fs.existsSync(path.join(root, ".tch/compiled/app/index.js")),
         ).to.equal(true);
         expect(compilerVersion(root, ".tch/compiled")).to.equal("6.0.3");
+        // The model types are read with the generator's TypeScript 7, even
+        // though the project compiles with its own 6.0.
+        expect(result.stdout).to.match(READ_WITH_TS7);
         expect(
           readJson(path.join(root, ".tch/.compile-config.json")),
         ).to.deep.equal({ outDir: ".tch/compiled" });

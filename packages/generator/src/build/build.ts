@@ -48,6 +48,11 @@ interface Compiler {
  * `outDir`, else the `outDir` of the project's tsconfig.json, else
  * `.tch/compiled`, and `.tch/.compile-config.json` records where.
  *
+ * Prints one line through `log` once the models are generated and the compiler
+ * is chosen, before compiling: `Read model types with TypeScript <version>`,
+ * the version of the TypeScript the generator reads types with, which is not
+ * always the one that compiles.
+ *
  * Fails with, in the order the steps run:
  * - a {@link GeneratorError} when the models cannot be generated, before
  *   anything is compiled;
@@ -61,12 +66,17 @@ interface Compiler {
 export function buildProject(options: {
   projectRoot: string;
   outDir: string | undefined;
+  /** Prints one line on stdout. */
+  log: (line: string) => void;
 }): void {
   const root = path.resolve(options.projectRoot);
 
   generateModels({ projectRoot: root, check: false });
 
   const compiler = resolveCompiler(root);
+  // The generator reads the model types with its own TypeScript, whichever one
+  // compiles the project. Say which, before `tsc` starts printing.
+  options.log(`Read model types with TypeScript ${modelReaderVersion()}`);
   const moduleSystem = detectModuleSystem(root);
   // The argument wins (Docker builds pass one), then the tsconfig, then the
   // default. `tsc` is only told an outDir the tsconfig does not already give.
@@ -87,6 +97,12 @@ export function buildProject(options: {
     const result = spawnSync(process.execPath, args, {
       stdio: "inherit",
       cwd: root,
+      // TypeScript 7 is a Go program, and Go takes its working directory from
+      // $PWD when that names the directory it runs in. `cwd` does not update
+      // it, so a shell that reached the project through a symlink (macOS's
+      // /var/folders, a linked checkout) would hand `tsc` the symlinked path
+      // for `--rootDir .` and the real one for every file: TS6059.
+      env: { ...process.env, PWD: root },
     });
     if (result.error !== undefined) {
       throw new Error(
@@ -140,6 +156,17 @@ function resolveCompiler(projectRoot: string): Compiler {
     tsc: path.join(path.dirname(manifest.file), manifest.tsc),
     version: manifest.version,
   };
+}
+
+/**
+ * The version of the TypeScript the generator reads model types with
+ * (`typescript/sync`): the one this package depends on.
+ */
+function modelReaderVersion(): string {
+  const manifest = JSON.parse(
+    fs.readFileSync(require.resolve("typescript/package.json"), "utf8"),
+  ) as { version: string };
+  return manifest.version;
 }
 
 /** A `typescript` package: its package.json, version and `tsc` entry. */

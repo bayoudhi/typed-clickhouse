@@ -2,16 +2,12 @@
   "compilerOptions": {
     "target": "ES2022",
     "module": "commonjs",
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "rootDir": ".",
-    "outDir": "./dist",
-    "plugins": [
-      { "transform": "@typed-clickhouse/core/dist/compilerPlugin.js" },
-      { "transform": "typia/lib/transform" }
-    ]
+    "outDir": "./dist"
   },
   "include": ["app/**/*.ts"]
 }

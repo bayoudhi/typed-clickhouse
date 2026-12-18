@@ -1,12 +1,27 @@
 #!/usr/bin/env bash
-# Asserts the source-built compiler plugin emits the same schema JSON as the
-# published 0.7.13 artifact captured in golden/baseline.json.
+# Asserts that building the fixture app with `tch-build` (generated metadata,
+# no compiler plugin) emits the same schema JSON as the published 0.7.13
+# artifact captured in golden/baseline.json. Only metadata.source.line may
+# differ (see normalize() below).
 #
 # This is the phase gate. Everything else verifies that the build produces
 # *something*; this verifies it produces the *same* thing.
+#
+# The project compiles with the TypeScript named by PROJECT_TS (default 6.0.3);
+# the gate runs once per compiler we support. It runs the bundled CLI, so
+# build lib, core and the cli first (pnpm build).
 set -euo pipefail
 cd "$(dirname "$0")"
 TESTS_DIR=$PWD
+REPO=$(cd ../../.. && pwd)
+PROJECT_TS=${PROJECT_TS:-6.0.3}
+
+for bin in tch-build tch-generate; do
+  [ -f "$REPO/apps/cli-npm/dist/$bin.js" ] || {
+    echo "FAIL: $REPO/apps/cli-npm/dist/$bin.js is missing — run pnpm build first"
+    exit 1
+  }
+done
 
 [ -f golden/baseline.json ] || { echo "FAIL: no baseline — run capture-baseline.sh first"; exit 1; }
 
@@ -30,9 +45,17 @@ cd "$WORK"
 # worth covering, complementing the strict-hoisting fixture in
 # hoisting-regression.sh.
 npm init -y >/dev/null
-npm install --silent "$UNIQ" typia@^9.6.1 ts-patch@^3.3.0 typescript@~5.9.2
+npm install --silent "$UNIQ" "typescript@${PROJECT_TS}"
 
-npx tch-tspc
+# Generates app/tch.generated.ts, then compiles with the project's own
+# TypeScript, which the install above made PROJECT_TS.
+node "$REPO/apps/cli-npm/dist/tch-build.js"
+
+# The file tch-build just wrote is the one tch-generate would write.
+node "$REPO/apps/cli-npm/dist/tch-generate.js" --check || {
+  echo "FAIL: tch-generate --check says the file tch-build just wrote is stale" >&2
+  exit 1
+}
 
 npx tch-runner dmv2-serializer > raw.json 2>runner.log || {
   echo "FAIL: tch-runner failed; stderr follows:" >&2
@@ -49,6 +72,12 @@ npx tch-runner dmv2-serializer > raw.json 2>runner.log || {
 #      text would report formatting as drift.
 #   2. metadata.source.file records an absolute path containing the mktemp
 #      directory, which differs on every run and between capture and replay.
+#
+# metadata.source.line is dropped from both sides. It is a line of
+# dist/app/index.js, and the baseline's (552, 353, 48) are lines of the file the
+# compiler plugin had inflated with generated schema code; the same constructors
+# now sit on the lines of a plain compile of the fixture. Nothing in the schema
+# depends on it.
 #
 # Normalizing both sides identically compares content, which is the thing that
 # must not drift.
@@ -69,12 +98,18 @@ except json.JSONDecodeError:
 
 TEMP_PATH = re.compile(r"^/.*/(dist/app/[^\"]+)$")
 
-def normalize(node):
-    """Replace run-specific absolute paths with a stable token."""
+def normalize(node, path=()):
+    """Replace run-specific absolute paths with a stable token, and drop every
+    metadata.source.line."""
     if isinstance(node, dict):
-        return {k: normalize(v) for k, v in node.items()}
+        in_source = path[-2:] == ("metadata", "source")
+        return {
+            k: normalize(v, path + (k,))
+            for k, v in node.items()
+            if not (in_source and k == "line")
+        }
     if isinstance(node, list):
-        return [normalize(v) for v in node]
+        return [normalize(v, path) for v in node]
     if isinstance(node, str):
         m = TEMP_PATH.match(node)
         if m:
@@ -91,7 +126,7 @@ write(doc, actual_out)
 PY
 
 if diff -u expected.json actual.json; then
-  echo "PASS: source build matches the published 0.7.13 baseline"
+  echo "PASS: tch-build on TypeScript ${PROJECT_TS} matches the published 0.7.13 baseline"
 else
   echo "FAIL: schema output drifted from the baseline"
   exit 1

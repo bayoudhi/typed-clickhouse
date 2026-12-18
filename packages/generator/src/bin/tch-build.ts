@@ -43,7 +43,11 @@ export function main(
   }
 
   try {
-    buildProject({ projectRoot: cwd, outDir });
+    buildProject({
+      projectRoot: cwd,
+      outDir,
+      log: (line) => output.stdout(`${line}\n`),
+    });
     return 0;
   } catch (e) {
     if (e instanceof CompileFailedError) {

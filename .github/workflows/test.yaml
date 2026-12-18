@@ -148,15 +148,34 @@ jobs:
       - run: pnpm --filter @typed-clickhouse/lib exec tsup --no-dts
       - run: pnpm --filter @typed-clickhouse/core build
 
+      # The two scripts below build their fixture with the bundled `tch-build`
+      # and `tch-generate` (apps/cli-npm/dist). The bundle inlines lib's
+      # JavaScript and the generator's source, so lib's `--no-dts` build above is
+      # enough for it, and it has to exist before they run.
+      - name: "@typed-clickhouse/cli build (the tch-build and tch-generate bundles)"
+        run: pnpm --filter @typed-clickhouse/cli build
+
       - name: "@typed-clickhouse/core tests"
         run: pnpm --filter @typed-clickhouse/core test
 
-      # The mocha specs above run against the workspace. These two install the
+      # The mocha specs above run against the workspace. These install the
       # packed tarball the way a consumer would, which is the only way to catch
       # a dist/ that is internally consistent but broken once published.
-      - name: Golden-output equivalence
+      #
+      # The golden gate runs once per compiler a project may use: tch-build
+      # compiles with the project's own TypeScript, and the registry it emits
+      # must be the same on 6.0 and on 7.1.
+      - name: Golden-output equivalence (project on TypeScript 6.0)
         run: ./tests/golden.test.sh
         working-directory: ./packages/core
+        env:
+          PROJECT_TS: "6.0.3"
+
+      - name: Golden-output equivalence (project on TypeScript 7.1)
+        run: ./tests/golden.test.sh
+        working-directory: ./packages/core
+        env:
+          PROJECT_TS: "7.1.2"
 
       - name: Strict-hoisting regression
         run: ./tests/hoisting-regression.sh
