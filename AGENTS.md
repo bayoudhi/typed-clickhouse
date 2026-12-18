@@ -107,12 +107,15 @@ dry run (`workflow_dispatch`).
 
 - **`THIRD-PARTY-NOTICES.md` is generated at publish time**, not committed
   stale. The published artifacts redistribute other people's code: the Rust
-  binary statically links its full dependency tree, and tsup bundles
-  `commander` into `dist/`. Those licences — predominantly MIT and Apache-2.0 —
-  require their notices to travel with the binary, and Apache-2.0 propagates any
-  upstream `NOTICE`. The `third-party-notices` job runs
+  binary statically links its full dependency tree, tsup bundles
+  `commander` into `dist/`, and the validator checks in
+  `packages/lib/src/validation/` are ported from typia. Those licences —
+  predominantly MIT and Apache-2.0 — require their notices to travel with the
+  binary, and Apache-2.0 propagates any upstream `NOTICE`. The `third-party-notices` job runs
   `scripts/gen-third-party-notices.sh` on every run, including dry runs: it
-  uses `cargo-about` for the crates and resolves `commander` for the bundle.
+  uses `cargo-about` for the crates, resolves `commander` for the bundle and
+  embeds typia's licence text (typia is not a dependency once the compiler
+  plugin is gone, so there is no file to resolve).
   The result is uploaded as a build artifact and downloaded by both
   `build-binaries` and `publish-library` before they publish, and
   it is listed in the `files` allowlist of `packages/core/package.json` and

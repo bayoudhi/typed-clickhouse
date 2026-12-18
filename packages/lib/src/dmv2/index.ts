@@ -47,6 +47,9 @@ export type SimpleAggregated<
 };
 
 export { OlapTable, OlapConfig, S3QueueTableSettings } from "./sdk/olapTable";
+export type { GeneratedTable, GeneratedView } from "./generated";
+export type { ValidationNode } from "../validation/ir";
+export { TypeGuardError } from "../validation/typeGuardError";
 export { ClickHouseEngines } from "../dataModels/types";
 export {
   MaterializedView,

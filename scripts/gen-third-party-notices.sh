@@ -10,6 +10,10 @@
 #     packages/core/dist/ (checked via noExternal in tsup.config.ts, not the
 #     full devDependency list -- most deps are `external` and stay as real
 #     npm dependencies the consumer installs, not code we redistribute).
+#  3. The validator checks ported from typia into packages/lib/src/validation/
+#     (internalChecks.ts and the path formatting in compile.ts). typia is not a
+#     dependency of the shipped package, so there is no LICENSE on disk to
+#     resolve: its MIT text is embedded below.
 #
 # Not committed: this must be regenerated every release so it always reflects
 # the dependency tree that shipped, not a stale snapshot. See release.yaml's
@@ -138,6 +142,51 @@ fi
   echo
   echo '```'
   cat "$commander_license_file"
+  echo '```'
+} >> "$OUT"
+
+# --- Code ported from typia --------------------------------------------------
+# packages/lib/src/validation/internalChecks.ts copies typia 9.7.2's runtime
+# checks (lib/internal/_is*.js) unchanged so the validators agree with typia's
+# on every value, and compile.ts ports its path formatting. Both end up inside
+# packages/core/dist via the `@typed-clickhouse/lib` noExternal entry, so the
+# MIT notice must travel with them. The text is embedded, not read from
+# node_modules, because typia stops being a dependency once the compiler
+# plugin is gone.
+{
+  echo
+  echo "## Code ported from typia"
+  echo
+  echo "\`@typed-clickhouse/lib\` (inlined into \`@typed-clickhouse/core\`) contains"
+  echo "validation checks ported from typia 9.7.2 (https://github.com/samchon/typia),"
+  echo "which is distributed under the following licence."
+  echo
+  echo "### typia 9.7.2"
+  echo
+  echo '```'
+  cat <<'TYPIA_LICENSE'
+MIT License
+
+Copyright (c) 2022 Jeongho Nam
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+TYPIA_LICENSE
   echo '```'
 } >> "$OUT"
 

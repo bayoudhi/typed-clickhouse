@@ -9,6 +9,7 @@ export {
   OlapTable,
   OlapConfig,
   S3QueueTableSettings,
+  TypeGuardError,
   SqlResource,
   View,
   MaterializedView,
@@ -33,6 +34,10 @@ export {
   getSelectRowPolicies,
   getSelectRowPolicy,
 } from "./dmv2";
+
+// Types the generated file uses: the entries it builds tables and views from,
+// and the tree that describes a row type's validators.
+export type { GeneratedTable, GeneratedView, ValidationNode } from "./dmv2";
 
 export {
   ClickHousePrecision,

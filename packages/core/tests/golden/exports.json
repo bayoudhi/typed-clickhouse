@@ -23,6 +23,7 @@
   "SelectRowPolicy",
   "Sql",
   "SqlResource",
+  "TypeGuardError",
   "View",
   "WebApp",
   "and",
