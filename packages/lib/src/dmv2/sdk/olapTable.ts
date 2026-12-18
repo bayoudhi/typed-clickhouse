@@ -817,10 +817,7 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
       columns,
       validation: { kind: "any" },
     };
-    // No type argument, on purpose: the generator reads every
-    // `new OlapTable<Row>(...)` it finds as a resource of the project, this one
-    // included when the library is compiled from source.
-    const table = new OlapTable(name, config, entry);
+    const table = new OlapTable<T>(name, config, entry);
     table.validators = undefined;
     table.insertValidators = undefined;
     return table;

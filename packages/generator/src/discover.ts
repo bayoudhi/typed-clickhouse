@@ -83,8 +83,10 @@ const LIBRARY_PATHS = [
  * `MaterializedView` declared by typed-clickhouse. It is found through the
  * symbol, not the resolved signature, so a call that does not type-check yet
  * (the first run passes `models.x`, which does not exist) is still found.
- * Files in `node_modules`, declaration files and the generated file are
- * skipped.
+ * Files in `node_modules`, declaration files, the generated file and
+ * typed-clickhouse's own files are skipped: the library compiled from source
+ * (a `paths` entry mapping the package to it) holds `new OlapTable<T>(…)`
+ * calls of its own, which are not the project's resources.
  *
  * Keys come from literal types: an `OlapTable`'s name argument, with the
  * config's `version` appended (`events_1.0`) when it is a non-empty string
@@ -101,7 +103,12 @@ export function findResources(project: GeneratorProject): DiscoveredResource[] {
   const generated = generatedFilePath(project.root);
   const files = project.program
     .getSourceFileNames()
-    .filter((file) => isScanned(file) && path.resolve(file) !== generated)
+    .filter(
+      (file) =>
+        isScanned(file) &&
+        !isLibraryFile(file) &&
+        path.resolve(file) !== generated,
+    )
     .map((file) => ({ file, relative: posixRelative(project.root, file) }))
     .sort((a, b) => compare(a.relative, b.relative));
 

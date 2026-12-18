@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { findResources, type DiscoveredResource } from "../src/discover";
 import { GeneratorError } from "../src/errors";
 import { generateModels } from "../src/generate";
-import { tsconfig, withTempDir } from "./helpers/fixtures";
+import { LIB_ENTRY, tsconfig, withTempDir } from "./helpers/fixtures";
 import { withTempProject } from "./helpers/tempProject";
 
 const IMPORTS = `import { MaterializedView, OlapTable } from "@typed-clickhouse/core";
@@ -225,6 +225,58 @@ export const ghost = new OlapTable<{ id: string }>("ghost");
         "app/tch.generated.ts": generated,
       }),
     ).to.deep.equal([]);
+  });
+});
+
+describe("the library's own files", function () {
+  // The library compiled from source holds `new OlapTable<T>(...)` calls of
+  // its own, whose names are not literals. They are not the project's
+  // resources: reporting them fails every run, or fills the generated file
+  // with entries nobody wrote.
+  it("are never read for resources, though the project's tsconfig maps the package to them", function () {
+    const library = `export class OlapTable<T> {
+  constructor(readonly name: string, readonly config?: object) {}
+  static copyOf<T>(name: string): OlapTable<T> {
+    return new OlapTable<T>(name);
+  }
+}
+`;
+    const source = `import { OlapTable } from "@typed-clickhouse/core";
+export interface EventRow { id: string }
+export const events = new OlapTable<EventRow>("events");
+`;
+    const resources = withTempProject(
+      {
+        "tsconfig.json": tsconfig({
+          paths: { "@typed-clickhouse/core": ["./packages/lib/src/index.ts"] },
+        }),
+        "packages/lib/src/index.ts": library,
+        "app/models.ts": source,
+      },
+      (project) => {
+        // The library file is in the program: only the skip keeps it out.
+        expect(
+          project.program
+            .getSourceFileNames()
+            .some((file) => file.endsWith("packages/lib/src/index.ts")),
+        ).to.equal(true);
+        return findResources(project);
+      },
+    );
+    expect(resources.map((r) => r.key)).to.deep.equal(["events"]);
+  });
+
+  it("are skipped in lib's own source as well, which holds such a call", function () {
+    // OlapTable.forMaterializedViewTarget is `new OlapTable<T>(name, ...)`.
+    const olapTable = path.resolve(LIB_ENTRY, "../dmv2/sdk/olapTable.ts");
+    expect(fs.readFileSync(olapTable, "utf8")).to.include("new OlapTable<T>(");
+    const source = `${IMPORTS}
+export interface EventRow { id: string }
+export const events = new OlapTable<EventRow>("events", {}, models.events);
+`;
+    expect(found({ "app/models.ts": source }).map((r) => r.key)).to.deep.equal([
+      "events",
+    ]);
   });
 });
 
