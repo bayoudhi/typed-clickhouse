@@ -6,35 +6,14 @@ import { expect } from "chai";
 import { MaterializedView } from "../src/dmv2/sdk/materializedView";
 import type { RefreshConfig } from "../src/dmv2/sdk/materializedView";
 import { getInternalRegistry, toInfraMap } from "../src/dmv2/internal";
-import { Column } from "../src/dataModels/dataModelTypes";
-import type { IJsonSchemaCollection } from "typia";
+import { testColumn, testView } from "./helpers/generated";
 
 interface TestData {
   id: string;
   value: number;
 }
 
-const createMockSchema = (): IJsonSchemaCollection.IV3_1 => ({
-  version: "3.1",
-  components: { schemas: {} },
-  schemas: [{ type: "object", properties: {} }],
-});
-
-const createMockColumns = (fields: string[]): Column[] =>
-  fields.map((field) => ({
-    name: field as Column["name"],
-    data_type: "String" as Column["data_type"],
-    required: true,
-    unique: false,
-    primary_key: false,
-    default: null,
-    ttl: null,
-    codec: null,
-    materialized: null,
-    alias: null,
-    annotations: [],
-    comment: null,
-  }));
+const columns = [testColumn("id", "String"), testColumn("value", "String")];
 
 const makeMv = (name: string, refresh: RefreshConfig | undefined) =>
   new MaterializedView<TestData>(
@@ -45,8 +24,7 @@ const makeMv = (name: string, refresh: RefreshConfig | undefined) =>
       materializedViewName: name,
       refresh,
     },
-    createMockSchema(),
-    createMockColumns(["id", "value"]),
+    testView<TestData>(name, columns),
   );
 
 const mvJson = (name: string) =>

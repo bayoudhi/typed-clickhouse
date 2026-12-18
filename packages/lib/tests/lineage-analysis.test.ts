@@ -2,6 +2,9 @@ import { expect } from "chai";
 import { OlapTable, WebApp } from "../src/dmv2/index";
 import { getInternalRegistry, toInfraMap } from "../src/dmv2/internal";
 import { sql } from "../src/index";
+import { testColumn, testTable } from "./helpers/generated";
+
+const columns = [testColumn("id", "String"), testColumn("value", "Float64")];
 
 describe("Lineage Analysis", function () {
   this.timeout(30000);
@@ -21,7 +24,11 @@ describe("Lineage Analysis", function () {
       value: number;
     }
 
-    const table = new OlapTable<WebAppRow>("LineageWebAppTable");
+    const table = new OlapTable<WebAppRow>(
+      "LineageWebAppTable",
+      {},
+      testTable("LineageWebAppTable", columns),
+    );
 
     const readHelper = () => sql`SELECT ${table.columns.id} FROM ${table}`;
     const writeHelper = async () => {

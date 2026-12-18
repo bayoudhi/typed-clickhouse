@@ -3,8 +3,7 @@ import { Sql, toStaticQuery } from "../../sqlHelpers";
 import { OlapConfig, OlapTable } from "./olapTable";
 import { View } from "./view";
 import { LifeCycle } from "./lifeCycle";
-import { IJsonSchemaCollection } from "typia";
-import { Column } from "../../dataModels/dataModelTypes";
+import { GeneratedView, requireGenerated } from "../generated";
 import { getInternalRegistry, isClientOnlyMode } from "../internal";
 import { getSourceFileFromStack } from "../utils/stackTrace";
 
@@ -233,24 +232,23 @@ export class MaterializedView<TargetTable> {
 
   /**
    * Creates a new MaterializedView instance.
-   * Requires the `TargetTable` type parameter to be explicitly provided or inferred,
-   * as it's needed to define the schema of the underlying target table.
    *
    * @param options Configuration options for the materialized view.
+   * @param generated The entry of the generated file's `models` for this view,
+   *   `models["<materializedViewName>"]`. Its columns define the target table
+   *   when `options.targetTable` is not an `OlapTable` already. Run
+   *   `typed-clickhouse generate models` to write the file.
    */
-  constructor(options: MaterializedViewConfig<TargetTable>);
-
-  /** @internal **/
   constructor(
     options: MaterializedViewConfig<TargetTable>,
-    targetSchema: IJsonSchemaCollection.IV3_1,
-    targetColumns: Column[],
-  );
-  constructor(
-    options: MaterializedViewConfig<TargetTable>,
-    targetSchema?: IJsonSchemaCollection.IV3_1,
-    targetColumns?: Column[],
+    generated: GeneratedView<TargetTable>,
   ) {
+    requireGenerated(
+      "MaterializedView",
+      options.materializedViewName,
+      generated,
+    );
+
     if (options.refresh !== undefined) {
       // Validate eagerly, before the target table or the view is registered.
       normalizeRefresh(options.refresh, options.materializedViewName);
@@ -261,16 +259,10 @@ export class MaterializedView<TargetTable> {
       selectStatement = toStaticQuery(selectStatement);
     }
 
-    if (targetSchema === undefined || targetColumns === undefined) {
-      throw new Error(
-        "Supply the type param T so that the schema is inserted by the compiler plugin.",
-      );
-    }
-
     const targetTable =
       options.targetTable instanceof OlapTable ?
         options.targetTable
-      : new OlapTable(
+      : OlapTable.forMaterializedViewTarget<TargetTable>(
           requireTargetTableName(
             options.targetTable?.name ?? options.tableName,
           ),
@@ -282,8 +274,7 @@ export class MaterializedView<TargetTable> {
               options.engine ??
               ClickHouseEngines.MergeTree,
           } as OlapConfig<TargetTable>,
-          targetSchema,
-          targetColumns,
+          generated.columns,
         );
 
     if (targetTable.name === options.materializedViewName) {

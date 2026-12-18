@@ -25,3 +25,41 @@ export interface GeneratedView<T> {
   readonly columns: readonly Column[];
   readonly __row?: (row: T) => T;
 }
+
+/**
+ * A table or materialized view was built without the entry the generated file
+ * holds for it, or with another key's entry. Both mean `tch.generated.ts` and
+ * the constructor call disagree, and re-running the generator is the way to
+ * find out which one is stale.
+ */
+export class GeneratedMetadataError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GeneratedMetadataError";
+  }
+}
+
+/**
+ * Checks that `generated` is the entry for `key` and returns it.
+ * @internal
+ */
+export function requireGenerated<E extends { readonly key: string }>(
+  resource: "OlapTable" | "MaterializedView",
+  key: string,
+  generated: E | undefined,
+): E {
+  if (generated === undefined || generated === null) {
+    throw new GeneratedMetadataError(
+      `${resource} "${key}" has no generated metadata. ` +
+        `Run \`typed-clickhouse generate models\` and pass models["${key}"] ` +
+        `as the last constructor argument.`,
+    );
+  }
+  if (generated.key !== key) {
+    throw new GeneratedMetadataError(
+      `${resource} "${key}" was given models["${generated.key}"]. ` +
+        `Pass models["${key}"].`,
+    );
+  }
+  return generated;
+}

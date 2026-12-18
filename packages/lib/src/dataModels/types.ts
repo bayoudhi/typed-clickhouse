@@ -294,7 +294,7 @@ type DefaultKeys<T> = {
  * }
  *
  * // Insertable<Events> ≡ { id: string; timestamp: Date; createdAt?: Date }
- * const table = new OlapTable<Events>("events");
+ * const table = new OlapTable<Events>("events", {}, models.events);
  * await table.insert([{ id: "1", timestamp: new Date() }]);
  */
 export type Insertable<T> = {

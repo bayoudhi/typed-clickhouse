@@ -15,6 +15,13 @@ import {
   getWebApp,
 } from "../src/dmv2/index";
 import { getInternalRegistry } from "../src/dmv2/internal";
+import { testColumn, testTable } from "./helpers/generated";
+
+const idValueColumns = [
+  testColumn("id", "String"),
+  testColumn("value", "Float64"),
+];
+const idColumns = [testColumn("id", "String")];
 
 describe("Registry Functions", () => {
   beforeEach(() => {
@@ -32,9 +39,13 @@ describe("Registry Functions", () => {
         value: number;
       }
 
-      const table = new OlapTable<TestData>("TestTable", {
-        orderByFields: ["id"],
-      });
+      const table = new OlapTable<TestData>(
+        "TestTable",
+        {
+          orderByFields: ["id"],
+        },
+        testTable("TestTable", idValueColumns),
+      );
 
       const tables = getTables();
       expect(tables.size).to.equal(1);
@@ -56,7 +67,11 @@ describe("Registry Functions", () => {
         id: string;
       }
 
-      const table = new OlapTable<TestData>("TestTable");
+      const table = new OlapTable<TestData>(
+        "TestTable",
+        {},
+        testTable("TestTable", idColumns),
+      );
       const resource = new SqlResource(
         "TestResource",
         ["CREATE VIEW test AS SELECT * FROM TestTable"],

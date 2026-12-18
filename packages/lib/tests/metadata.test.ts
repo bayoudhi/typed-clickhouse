@@ -1,6 +1,9 @@
 import { describe, it } from "mocha";
 import { expect } from "chai";
 import { OlapTable } from "../src/dmv2/sdk/olapTable";
+import { testColumn, testTable } from "./helpers/generated";
+
+const columns = [testColumn("id", "String"), testColumn("name", "String")];
 
 interface SampleModel {
   id: string;
@@ -11,13 +14,17 @@ describe("Metadata handling", () => {
   it("should respect user-provided source file path", () => {
     const userProvidedPath = "custom/path/to/model.ts";
 
-    const table = new OlapTable<SampleModel>("test_user_provided", {
-      metadata: {
-        source: {
-          file: userProvidedPath,
+    const table = new OlapTable<SampleModel>(
+      "test_user_provided",
+      {
+        metadata: {
+          source: {
+            file: userProvidedPath,
+          },
         },
-      },
-    } as any);
+      } as any,
+      testTable("test_user_provided", columns),
+    );
 
     expect(table.metadata).to.exist;
     expect(table.metadata.source).to.exist;
@@ -25,11 +32,15 @@ describe("Metadata handling", () => {
   });
 
   it("should respect user-provided metadata while auto-capturing source", () => {
-    const table = new OlapTable<SampleModel>("test_preserve_metadata", {
-      metadata: {
-        description: "A test table",
-      },
-    } as any);
+    const table = new OlapTable<SampleModel>(
+      "test_preserve_metadata",
+      {
+        metadata: {
+          description: "A test table",
+        },
+      } as any,
+      testTable("test_preserve_metadata", columns),
+    );
 
     expect(table.metadata).to.exist;
     expect(table.metadata.description).to.equal("A test table");

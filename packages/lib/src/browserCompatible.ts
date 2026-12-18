@@ -35,9 +35,11 @@ export {
   getSelectRowPolicy,
 } from "./dmv2";
 
-// Types the generated file uses: the entries it builds tables and views from,
-// and the tree that describes a row type's validators.
+// What the generated file uses: the entries it builds tables and views from,
+// the tree that describes a row type's validators, and the error a table or
+// view throws when it is not given its own entry.
 export type { GeneratedTable, GeneratedView, ValidationNode } from "./dmv2";
+export { GeneratedMetadataError } from "./dmv2";
 
 export {
   ClickHousePrecision,

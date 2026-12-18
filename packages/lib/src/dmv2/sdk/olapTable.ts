@@ -1,5 +1,5 @@
-import { IJsonSchemaCollection } from "typia";
 import { TypedBase, TypiaValidators } from "../typedBase";
+import { GeneratedTable, requireGenerated } from "../generated";
 import {
   Column,
   isArrayNestedType,
@@ -9,6 +9,7 @@ import { ClickHouseEngines, Insertable } from "../../dataModels/types";
 import { getInternalRegistry, isClientOnlyMode } from "../internal";
 import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
+import { compileValidators, toInsertableNode } from "../../validation";
 import type {
   ConfigurationRegistry,
   RuntimeClickHouseConfig,
@@ -609,7 +610,7 @@ type KafkaConfig<T> = Omit<
  *   format: "Parquet",
  *   awsAccessKeyId: mooseRuntimeEnv.get("AWS_ACCESS_KEY_ID"),
  *   awsSecretAccessKey: mooseRuntimeEnv.get("AWS_SECRET_ACCESS_KEY")
- * });
+ * }, models.lake_events);
  * ```
  *
  * @remarks
@@ -649,7 +650,7 @@ type IcebergS3Config<T> = Omit<
  *   engine: ClickHouseEngines.Merge,
  *   sourceDatabase: "currentDatabase()",
  *   tablesRegexp: "^events_\\d+$",
- * });
+ * }, models.all_events);
  * ```
  *
  * @remarks
@@ -705,6 +706,11 @@ type EngineConfig<T> =
  */
 export type OlapConfig<T> = EngineConfig<T> | LegacyOlapConfig<T>;
 
+/** The key a table is registered under, and the key of its generated entry. */
+function registryKeyOf(name: string, version: string | undefined): string {
+  return version ? `${name}_${version}` : name;
+}
+
 /**
  * Represents an OLAP (Online Analytical Processing) table, typically corresponding to a ClickHouse table.
  * Provides a typed interface for interacting with the table.
@@ -717,7 +723,7 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
   /** @internal */
   public readonly kind = "OlapTable";
 
-  /** @internal Typia validators for Insertable<T> — used during insert validation */
+  /** @internal Validators for Insertable<T> — used during insert validation */
   private insertValidators?: TypiaValidators<Insertable<T>>;
 
   /** @internal Memoized ClickHouse client for reusing connections across insert calls */
@@ -730,27 +736,15 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
   /**
    * Creates a new OlapTable instance.
    * @param name The name of the table. This name is used for the underlying ClickHouse table.
-   * @param config Optional configuration for the OLAP table.
+   * @param config Configuration for the OLAP table; pass `{}` for the defaults.
+   * @param generated The entry of the generated file's `models` for this table,
+   *   `models["<name>"]` (`models["<name>_<version>"]` for a versioned table).
+   *   Run `typed-clickhouse generate models` to write the file.
    */
-  constructor(name: string, config?: OlapConfig<T>);
-
-  /** @internal **/
   constructor(
     name: string,
     config: OlapConfig<T>,
-    schema: IJsonSchemaCollection.IV3_1,
-    columns: Column[],
-    validators?: TypiaValidators<T>,
-    insertValidators?: TypiaValidators<Insertable<T>>,
-  );
-
-  constructor(
-    name: string,
-    config?: OlapConfig<T>,
-    schema?: IJsonSchemaCollection.IV3_1,
-    columns?: Column[],
-    validators?: TypiaValidators<T>,
-    insertValidators?: TypiaValidators<Insertable<T>>,
+    generated: GeneratedTable<T>,
   ) {
     // Handle legacy configuration by defaulting to MergeTree when no engine is specified
     const resolvedConfig =
@@ -787,13 +781,16 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
       );
     }
 
-    super(name, resolvedConfig, schema, columns, validators);
-    this.insertValidators = insertValidators;
+    const registryKey = registryKeyOf(name, (resolvedConfig as any).version);
+    requireGenerated("OlapTable", registryKey, generated);
+
+    super(name, resolvedConfig, generated);
+    this.insertValidators = compileValidators<Insertable<T>>(
+      toInsertableNode(generated.validation, generated.columns),
+    );
     this.name = name;
 
     const tables = getInternalRegistry().tables;
-    const registryKey =
-      this.config.version ? `${name}_${this.config.version}` : name;
     // In client-only mode (TCH_CLIENT_ONLY=true), allow duplicate registrations
     // to support Next.js HMR which re-executes modules without clearing the registry
     if (!isClientOnlyMode() && tables.has(registryKey)) {
@@ -802,6 +799,31 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
       );
     }
     tables.set(registryKey, this);
+  }
+
+  /**
+   * @internal The target table of a materialized view that was not given one.
+   * It has the view's columns and no validators: nothing inserts into it
+   * through the library, so there is no row type to check records against.
+   */
+  static forMaterializedViewTarget<T>(
+    name: string,
+    config: OlapConfig<T>,
+    columns: readonly Column[],
+  ): OlapTable<T> {
+    const entry: GeneratedTable<T> = {
+      kind: "table",
+      key: registryKeyOf(name, config.version),
+      columns,
+      validation: { kind: "any" },
+    };
+    // No type argument, on purpose: the generator reads every
+    // `new OlapTable<Row>(...)` it finds as a resource of the project, this one
+    // included when the library is compiled from source.
+    const table = new OlapTable(name, config, entry);
+    table.validators = undefined;
+    table.insertValidators = undefined;
+    return table;
   }
 
   /** @internal Returns the versioned ClickHouse table name (e.g., "events_1_0_0") */
@@ -1613,8 +1635,8 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
    *
    * @example
    * ```typescript
-   * // Create an OlapTable instance (typia validators auto-injected)
-   * const userTable = new OlapTable<User>('users');
+   * // Create an OlapTable instance (`models` is the generated file's export)
+   * const userTable = new OlapTable<User>('users', {}, models.users);
    *
    * // Insert with comprehensive typia validation
    * const result1 = await userTable.insert([
@@ -1723,5 +1745,5 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
 
   // Note: Static factory methods (withS3Queue, withReplacingMergeTree, withMergeTree)
   // were removed in ENG-856. Use direct configuration instead, e.g.:
-  // new OlapTable(name, { engine: ClickHouseEngines.ReplacingMergeTree, orderByFields: ["id"], ver: "updated_at" })
+  // new OlapTable(name, { engine: ClickHouseEngines.ReplacingMergeTree, orderByFields: ["id"], ver: "updated_at" }, models[name])
 }

@@ -6,6 +6,7 @@
   "DEFAULT_CSV_CONFIG",
   "DEFAULT_JSON_CONFIG",
   "DataSource",
+  "GeneratedMetadataError",
   "LifeCycle",
   "MAX_RETRIES",
   "MAX_RETRIES_PRODUCER",

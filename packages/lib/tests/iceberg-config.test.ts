@@ -1,5 +1,12 @@
 import { expect } from "chai";
 import { OlapTable, ClickHouseEngines } from "../src";
+import { testColumn, testTable } from "./helpers/generated";
+
+const columns = [
+  testColumn("id", "String"),
+  testColumn("name", "String"),
+  testColumn("value", "Float64"),
+];
 
 interface TestData {
   id: string;
@@ -9,11 +16,15 @@ interface TestData {
 
 describe("IcebergS3 Engine Configuration", () => {
   it("should create table with required fields only (Parquet)", () => {
-    const table = new OlapTable<TestData>("test_iceberg", {
-      engine: ClickHouseEngines.IcebergS3,
-      path: "s3://bucket/warehouse/table/",
-      format: "Parquet",
-    });
+    const table = new OlapTable<TestData>(
+      "test_iceberg",
+      {
+        engine: ClickHouseEngines.IcebergS3,
+        path: "s3://bucket/warehouse/table/",
+        format: "Parquet",
+      },
+      testTable("test_iceberg", columns),
+    );
 
     expect(table.name).to.equal("test_iceberg");
     expect((table.config as any).engine).to.equal(ClickHouseEngines.IcebergS3);
@@ -24,14 +35,18 @@ describe("IcebergS3 Engine Configuration", () => {
   });
 
   it("should create table with all configuration options (ORC with credentials)", () => {
-    const table = new OlapTable<TestData>("full_config", {
-      engine: ClickHouseEngines.IcebergS3,
-      path: "s3://datalake/warehouse/events/",
-      format: "ORC",
-      awsAccessKeyId: "AKIATEST123",
-      awsSecretAccessKey: "secretkey456",
-      compression: "zstd",
-    });
+    const table = new OlapTable<TestData>(
+      "full_config",
+      {
+        engine: ClickHouseEngines.IcebergS3,
+        path: "s3://datalake/warehouse/events/",
+        format: "ORC",
+        awsAccessKeyId: "AKIATEST123",
+        awsSecretAccessKey: "secretkey456",
+        compression: "zstd",
+      },
+      testTable("full_config", columns),
+    );
 
     expect(table.name).to.equal("full_config");
     expect((table.config as any).path).to.equal(
@@ -44,11 +59,15 @@ describe("IcebergS3 Engine Configuration", () => {
   });
 
   it("should work without credentials for public buckets (NOSIGN)", () => {
-    const table = new OlapTable<TestData>("public_data", {
-      engine: ClickHouseEngines.IcebergS3,
-      path: "s3://public-bucket/data/",
-      format: "Parquet",
-    } as const);
+    const table = new OlapTable<TestData>(
+      "public_data",
+      {
+        engine: ClickHouseEngines.IcebergS3,
+        path: "s3://public-bucket/data/",
+        format: "Parquet",
+      } as const,
+      testTable("public_data", columns),
+    );
 
     expect((table.config as any).awsAccessKeyId).to.be.undefined;
     expect((table.config as any).awsSecretAccessKey).to.be.undefined;

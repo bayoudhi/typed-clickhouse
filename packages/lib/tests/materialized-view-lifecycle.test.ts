@@ -7,35 +7,14 @@ import { MaterializedView } from "../src/dmv2/sdk/materializedView";
 import { OlapTable } from "../src/dmv2/sdk/olapTable";
 import { LifeCycle } from "../src/dmv2/sdk/lifeCycle";
 import { getInternalRegistry, toInfraMap } from "../src/dmv2/internal";
-import { Column } from "../src/dataModels/dataModelTypes";
-import type { IJsonSchemaCollection } from "typia";
+import { testColumn, testView } from "./helpers/generated";
 
 interface TestData {
   id: string;
   value: number;
 }
 
-const createMockSchema = (): IJsonSchemaCollection.IV3_1 => ({
-  version: "3.1",
-  components: { schemas: {} },
-  schemas: [{ type: "object", properties: {} }],
-});
-
-const createMockColumns = (fields: string[]): Column[] =>
-  fields.map((field) => ({
-    name: field as Column["name"],
-    data_type: "String" as Column["data_type"],
-    required: true,
-    unique: false,
-    primary_key: false,
-    default: null,
-    ttl: null,
-    codec: null,
-    materialized: null,
-    alias: null,
-    annotations: [],
-    comment: null,
-  }));
+const columns = [testColumn("id", "String"), testColumn("value", "String")];
 
 describe("MaterializedView lifeCycle serialization", () => {
   beforeEach(() => {
@@ -53,8 +32,7 @@ describe("MaterializedView lifeCycle serialization", () => {
         materializedViewName: "test_mv",
         lifeCycle: LifeCycle.DELETION_PROTECTED,
       },
-      createMockSchema(),
-      createMockColumns(["id", "value"]),
+      testView("test_mv", columns),
     );
 
     const infraMap = toInfraMap(getInternalRegistry());
@@ -72,8 +50,7 @@ describe("MaterializedView lifeCycle serialization", () => {
         materializedViewName: "external_mv",
         lifeCycle: LifeCycle.EXTERNALLY_MANAGED,
       },
-      createMockSchema(),
-      createMockColumns(["id", "value"]),
+      testView("external_mv", columns),
     );
 
     const infraMap = toInfraMap(getInternalRegistry());
@@ -90,8 +67,7 @@ describe("MaterializedView lifeCycle serialization", () => {
         targetTable: { name: "target_table_default" },
         materializedViewName: "default_mv",
       },
-      createMockSchema(),
-      createMockColumns(["id", "value"]),
+      testView("default_mv", columns),
     );
 
     const infraMap = toInfraMap(getInternalRegistry());
@@ -107,8 +83,7 @@ describe("MaterializedView lifeCycle serialization", () => {
         materializedViewName: "fully_managed_mv",
         lifeCycle: LifeCycle.FULLY_MANAGED,
       },
-      createMockSchema(),
-      createMockColumns(["id", "value"]),
+      testView("fully_managed_mv", columns),
     );
 
     const infraMap = toInfraMap(getInternalRegistry());

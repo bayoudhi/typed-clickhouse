@@ -55,7 +55,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "build": "tsup",
-    "test": "tsup --no-dts && mocha --timeout 15000 -r './ts-node-patch-for-mocha.mjs' 'tests/**/*.test.ts'"
+    "test": "tsup --no-dts && mocha --timeout 15000 -r './ts-node-register-for-mocha.mjs' 'tests/**/*.test.ts'"
   },
   "dependencies": {
     "@clickhouse/client": "1.8.1",
