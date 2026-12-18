@@ -474,6 +474,90 @@ describe("typeConvert mappings for helper types", function () {
   });
 });
 
+describe("typeConvert enums and literal unions", function () {
+  // Expected values are what lib's toColumns returned on TypeScript 5.9. The
+  // members keep their declaration order, which is the order of the Enum
+  // column type in ClickHouse.
+  it("maps numeric, string and non-sequential enums in declaration order", function () {
+    const source = `
+      export enum Level { Low, Mid, High }
+      export enum Color { Red = "red", Green = "green", Blue = "blue" }
+      export enum Sparse { Ten = 10, One = 1, Five = 5, Hundred = 100 }
+      export enum Reversed { Z = "z", A = "a", M = "m" }
+
+      export interface TestModel {
+        level: Level;
+        color: Color;
+        sparse: Sparse;
+        reversed: Reversed;
+        sparseList: Sparse[];
+      }
+    `;
+
+    const columns = testModelColumns(source);
+
+    const sparse = {
+      name: "Sparse",
+      values: [
+        { name: "Ten", value: { Int: 10 } },
+        { name: "One", value: { Int: 1 } },
+        { name: "Five", value: { Int: 5 } },
+        { name: "Hundred", value: { Int: 100 } },
+      ],
+    };
+    expect(columns.map((c) => [c.name, c.data_type])).to.deep.equal([
+      [
+        "level",
+        {
+          name: "Level",
+          values: [
+            { name: "Low", value: { Int: 0 } },
+            { name: "Mid", value: { Int: 1 } },
+            { name: "High", value: { Int: 2 } },
+          ],
+        },
+      ],
+      [
+        "color",
+        {
+          name: "Color",
+          values: [
+            { name: "Red", value: { String: "red" } },
+            { name: "Green", value: { String: "green" } },
+            { name: "Blue", value: { String: "blue" } },
+          ],
+        },
+      ],
+      ["sparse", sparse],
+      [
+        "reversed",
+        {
+          name: "Reversed",
+          values: [
+            { name: "Z", value: { String: "z" } },
+            { name: "A", value: { String: "a" } },
+            { name: "M", value: { String: "m" } },
+          ],
+        },
+      ],
+      ["sparseList", { elementType: sparse, elementNullable: false }],
+    ]);
+  });
+
+  it("maps a string literal union to a LowCardinality String", function () {
+    const source = `
+      export interface TestModel {
+        status: "pending" | "active" | "inactive";
+      }
+    `;
+
+    const [status] = testModelColumns(source);
+
+    expect(status.data_type).to.equal("String");
+    expect(status.annotations).to.deep.equal([["LowCardinality", true]]);
+  });
+});
+
 describe("typeConvert unresolved types", function () {
   // TypeScript gives an unresolved type its error type, which is assignable
   // to Date: lib made such a field a DateTime column.
@@ -539,5 +623,28 @@ describe("openProject", function () {
       .to.throw(GeneratorError)
       .with.property("message")
       .that.matches(/TS5102: Option 'baseUrl' has been removed/);
+  });
+
+  it("reports a tsconfig parse error once", function () {
+    // The parse errors go to createProgram as configFileParsingDiagnostics;
+    // the program's own diagnostics must not repeat them.
+    const open = () =>
+      withTempProject(
+        {
+          "model.ts": "export interface TestModel { id: string }",
+          "tsconfig.json": tsconfig({ notARealOption: true }),
+        },
+        () => undefined,
+      );
+
+    expect(open).to.throw(GeneratorError);
+    let message = "";
+    try {
+      open();
+    } catch (e) {
+      message = (e as GeneratorError).message;
+    }
+    expect(message.match(/TS5023/g)).to.have.length(1);
+    expect(message).to.contain("Unknown compiler option 'notARealOption'");
   });
 });
