@@ -320,7 +320,7 @@ function tableKey(
   }
   if (!versionType.isStringLiteralType()) {
     throw new GeneratorError(
-      `The version of OlapTable ${JSON.stringify(nameType.value)} is not a string literal type: it is ${typeText(versionType, checker)}. Write it as a string literal in the config, or declare a shared config \`as const\`.`,
+      `The version of OlapTable ${JSON.stringify(nameType.value)} is not a string literal type: it is ${typeText(versionType, checker)}. Write it as a string literal in the config, or declare a shared config without a type annotation: \`as const satisfies OlapConfig<Row>\` keeps both the literal and the check (an annotation, or \`satisfies\` alone, widens the version to string).`,
       at,
     );
   }
@@ -361,7 +361,8 @@ function viewKey(
  * last one wins, spreads included): the checker widens `{ version: "1.0" }`
  * to `{ version: string }` there, but the value cannot change before the
  * constructor reads it. Any other expression is read through its type, so a
- * shared config keeps its literal only when it is declared `as const`.
+ * shared config keeps its literal only when it is declared `as const` with no
+ * type annotation (`as const satisfies OlapConfig<Row>` keeps it typed).
  */
 function propertyType(
   expression: Expression,

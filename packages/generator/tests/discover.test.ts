@@ -116,7 +116,36 @@ export const events = new OlapTable<EventRow>("events", shared, models.events);
       line: lineOf(source, "new "),
     });
     expect(error.message).to.include("version");
-    expect(error.message).to.include("as const");
+    expect(error.message).to.include("as const satisfies OlapConfig<");
+  });
+
+  it("fails on a typed shared config, whose annotation widens the version, and says how to keep it typed", function () {
+    // `as const` cannot narrow a variable that has a type annotation, and
+    // `satisfies` alone widens "1.0" to string.
+    for (const shared of [
+      `const shared: OlapConfig<EventRow> = { version: "1.0" } as const;`,
+      `const shared = { version: "1.0" } satisfies OlapConfig<EventRow>;`,
+    ]) {
+      const source = `${IMPORTS}import type { OlapConfig } from "@typed-clickhouse/core";
+export interface EventRow { id: string }
+${shared}
+export const events = new OlapTable<EventRow>("events", shared, models.events);
+`;
+      const error = generatorError(() => found({ "app/models.ts": source }));
+      expect(error.message, shared).to.include(
+        "without a type annotation: `as const satisfies OlapConfig<Row>`",
+      );
+    }
+  });
+
+  it("reads version from a shared config declared as const satisfies OlapConfig", function () {
+    const source = `${IMPORTS}import type { OlapConfig } from "@typed-clickhouse/core";
+export interface EventRow { id: string }
+const shared = { version: "1.0" } as const satisfies OlapConfig<EventRow>;
+export const events = new OlapTable<EventRow>("events", shared, models["events_1.0"]);
+`;
+    const [events] = found({ "app/models.ts": source });
+    expect(events.key).to.equal("events_1.0");
   });
 
   it("fails on a name from a function call, with file and line", function () {
