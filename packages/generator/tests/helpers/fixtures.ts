@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -9,6 +10,9 @@ export const LIB_ENTRY = path.resolve(
   __dirname,
   "../../../lib/src/browserCompatible.ts",
 );
+
+/** lib's package directory, which {@link linkLibrary} links into a fixture. */
+const LIB_DIR = path.dirname(path.dirname(LIB_ENTRY));
 
 /**
  * Compiler options that give a fixture compiled with tsc Node's types: lib's
@@ -63,6 +67,17 @@ export function withTempDir<R>(
   }
 }
 
+/**
+ * Links lib into the project at `root` as `@typed-clickhouse/core`. Its
+ * compiled code is never loaded by a compile, so the project only needs lib's
+ * declarations (`pnpm --filter @typed-clickhouse/lib build`).
+ */
+export function linkLibrary(root: string): void {
+  const scope = path.join(root, "node_modules/@typed-clickhouse");
+  fs.mkdirSync(scope, { recursive: true });
+  fs.symlinkSync(LIB_DIR, path.join(scope, "core"), "dir");
+}
+
 /** Writes `files`, paths relative to `root`, creating directories. */
 export function writeFiles(
   root: string,
@@ -111,4 +126,53 @@ export function loadModels(source: string): Record<string, any> {
   } finally {
     api.close();
   }
+}
+
+/**
+ * The TypeScript versions {@link installTypeScript} installed from the npm
+ * registry, each mapped to its package directory, until
+ * {@link removeInstalledTypeScripts}.
+ */
+export const installed = new Map<string, string>();
+
+/**
+ * Installs `typescript@<version>` from the npm registry into a fresh
+ * temporary directory and records it in {@link installed}. Throws when npm
+ * fails, for instance with no network.
+ */
+export function installTypeScript(version: string): void {
+  const prefix = fs.mkdtempSync(path.join(os.tmpdir(), "tch-build-ts-"));
+  fs.writeFileSync(path.join(prefix, "package.json"), "{}");
+  const result = spawnSync(
+    "npm",
+    [
+      "install",
+      "--prefix",
+      prefix,
+      `typescript@${version}`,
+      "--no-audit",
+      "--no-fund",
+      "--ignore-scripts",
+      "--loglevel=error",
+    ],
+    { encoding: "utf8", timeout: 240000 },
+  );
+  if (result.status !== 0) {
+    fs.rmSync(prefix, { recursive: true, force: true });
+    throw new Error(
+      `npm install typescript@${version} failed: ${result.stderr || result.error}`,
+    );
+  }
+  installed.set(version, path.join(prefix, "node_modules/typescript"));
+}
+
+/** Removes every TypeScript {@link installTypeScript} installed. */
+export function removeInstalledTypeScripts(): void {
+  for (const typescriptDir of installed.values()) {
+    fs.rmSync(path.dirname(path.dirname(typescriptDir)), {
+      recursive: true,
+      force: true,
+    });
+  }
+  installed.clear();
 }
