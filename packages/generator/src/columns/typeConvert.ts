@@ -33,6 +33,7 @@ import {
   IndexType,
   NullType,
   UnknownType,
+  UnresolvedType,
   UnsupportedFeature,
 } from "./unsupportedType";
 
@@ -790,6 +791,14 @@ const tsTypeToDataType = (
   isJwt: boolean,
   typeNode?: TypeNode,
 ): [boolean, [string, any][], DataType] => {
+  // Not in lib. A type TypeScript cannot resolve (a missing import, a
+  // misspelt name) is the checker's error type, which is assignable to
+  // anything, Date included, so lib turned it into a DateTime column. Every
+  // property, element, key and argument type passes through here.
+  if (t.isErrorType() || t.getNonNullableType().isErrorType()) {
+    throw new UnresolvedType(fieldName, typeName);
+  }
+
   const nonNull = t.getNonNullableType();
   const nullable = nonNull != t;
 

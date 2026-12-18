@@ -2,6 +2,7 @@ import { expect } from "chai";
 import * as path from "node:path";
 import { isInterfaceDeclaration } from "typescript/ast";
 import { toColumns } from "../src/columns/typeConvert";
+import { UnresolvedType } from "../src/columns/unsupportedType";
 import { GeneratorError } from "../src/errors";
 import { withTempProject } from "./helpers/tempProject";
 
@@ -470,6 +471,37 @@ describe("typeConvert mappings for helper types", function () {
       // 5.9 stops at the first base that has the property, even undescribed
       ["firstBase", null],
     ]);
+  });
+});
+
+describe("typeConvert unresolved types", function () {
+  // TypeScript gives an unresolved type its error type, which is assignable
+  // to Date: lib made such a field a DateTime column.
+  it("throws UnresolvedType for a property whose type does not resolve", function () {
+    const source = `
+      import { Gone } from "./gone";
+
+      export interface TestModel {
+        ok: string;
+        missing: Gone;
+      }
+    `;
+
+    expect(() => testModelColumns(source))
+      .to.throw(UnresolvedType)
+      .with.property("fieldName", "missing");
+  });
+
+  it("throws UnresolvedType for an array element that does not resolve", function () {
+    const source = `
+      export interface TestModel {
+        misspelt?: NotDeclared[];
+      }
+    `;
+
+    expect(() => testModelColumns(source))
+      .to.throw(UnresolvedType)
+      .with.property("fieldName", "misspelt");
   });
 });
 

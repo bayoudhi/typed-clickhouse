@@ -64,3 +64,17 @@ export class IndexType extends Error {
     this.indexSignatures = indexSignatures;
   }
 }
+
+// Not in lib: lib let an unresolved type through. See `tsTypeToDataType`.
+export class UnresolvedType extends Error {
+  fieldName: string;
+  typeName: string;
+  constructor(fieldName: string, typeName: string) {
+    super(
+      `Field '${fieldName}' in ${typeName} has a type TypeScript could not resolve. Check its imports and the spelling of its type names.`,
+    );
+    this.name = "UnresolvedType";
+    this.fieldName = fieldName;
+    this.typeName = typeName;
+  }
+}
