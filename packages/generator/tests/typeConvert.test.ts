@@ -405,6 +405,72 @@ describe("typeConvert mappings for helper types", function () {
     expect(byName.payload.comment).to.equal("Compressed payload data");
     expect(byName.payload.codec).to.equal("ZSTD(3)");
   });
+
+  it("renders inline link tags and inherited comments as TypeScript 5.9 did", function () {
+    // Every expected comment below is what lib's toColumns returned for this
+    // source on TypeScript 5.9 (displayPartsToString of the property's
+    // documentation comment), quirks included: the label runs into the name
+    // when the link resolves, and an unresolved link keeps a trailing space.
+    const source = `
+      interface Address {
+        street: string;
+      }
+
+      interface Undocumented {
+        firstBase: string;
+      }
+
+      interface Documented {
+        /** Only the second base describes it */
+        firstBase: string;
+        /** Described in the base */
+        inheritDoc: string;
+      }
+
+      export interface TestModel extends Undocumented, Documented {
+        /** Link to {@link Address} here */
+        link: string;
+        /** Code {@linkcode Address} */
+        linkcode: string;
+        /** Plain {@linkplain Address} */
+        linkplain: string;
+        /** Piped {@link Address | the address} */
+        pipeLabel: string;
+        /** Spaced {@link Address the address} */
+        spaceLabel: string;
+        /** Docs at {@link https://clickhouse.com/docs the manual} */
+        url: string;
+        /** Missing {@link NotDeclared} target */
+        unresolved: string;
+        /**
+         * Mixed {@link Address.street} text with \`code\`.
+         * @param value ignored {@link Address}
+         * @deprecated use another column
+         */
+        mixed: string;
+        /** @inheritDoc */
+        inheritDoc: string;
+        firstBase: string;
+      }
+    `;
+
+    const columns = testModelColumns(source);
+
+    expect(columns.map((c) => [c.name, c.comment])).to.deep.equal([
+      ["link", "Link to {@link Address} here"],
+      ["linkcode", "Code {@linkcode Address}"],
+      ["linkplain", "Plain {@linkplain Address}"],
+      ["pipeLabel", "Piped {@link Addressthe address}"],
+      ["spaceLabel", "Spaced {@link Addressthe address}"],
+      ["url", "Docs at {@link https://clickhouse.com/docs the manual}"],
+      ["unresolved", "Missing {@link NotDeclared } target"],
+      ["mixed", "Mixed {@link Address.street} text with `code`."],
+      // @inheritDoc with no text of its own takes the base's comment
+      ["inheritDoc", "Described in the base"],
+      // 5.9 stops at the first base that has the property, even undescribed
+      ["firstBase", null],
+    ]);
+  });
 });
 
 describe("openProject", function () {

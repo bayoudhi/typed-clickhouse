@@ -26,6 +26,7 @@ import {
   type Type,
   type TypeReference,
 } from "typescript/sync";
+import { documentationComment } from "./docComment";
 import { enumConvert, isEnum } from "./enumConvert";
 import {
   IndexType,
@@ -1046,8 +1047,7 @@ export const toColumns = (
     }
 
     // Extract TSDoc comment from the property
-    const docComment = prop.getDocumentationComment(checker);
-    const comment = docComment.length > 0 ? docComment : null;
+    const comment = documentationComment(prop, checker);
 
     return {
       name: prop.name,
