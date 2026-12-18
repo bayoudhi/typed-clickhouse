@@ -248,9 +248,10 @@ npx typed-clickhouse plan --clickhouse-url "$URL"
 It should be empty, or list only changes you made. If it drops and recreates a
 table, or modifies a Nested or named-tuple column, that you did not change, the
 cause is [column order](#column-order). Either declare that row type as an
-interface with its columns in the live table's order, or set `orderByFields` or
-`primaryKeyExpression` in the table's config, and plan again until the plan is
-what you expect.
+interface with its columns in the live table's order, or pin the keys in the
+table's config to the live table's: `primaryKeyExpression` for the primary key
+(the diff takes it in place of the `Key` columns), and `orderByFields` for the
+ORDER BY. Then plan again until the plan is what you expect.
 
 Do not let a deploy or CI job run `migrate` unattended for the first 0.4
 release.
