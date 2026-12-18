@@ -181,6 +181,13 @@ Each table entry gains two functions next to `validation`:
 - When the entry has no `is` (a 0.4.0 file), the tree is used as today, but
   compiled lazily on first use instead of in the constructor.
 - `compileValidators` keeps its behaviour and its exports.
+- `isFormatDate` and `isFormatDateTime` check a string by walking its
+  characters rather than running their regular expressions. They accept exactly
+  the same strings, and a value that is not a string still goes to the
+  regular expression. Added during the work: on a table whose rows hold
+  several date-time strings, the regular expression, which is the same one typia
+  runs, took most of each row's time, so the generated checks alone tied with
+  0.3.2 there.
 
 ### Compact columns
 

@@ -298,6 +298,46 @@ Code shape, as decided (`input` is the helper's parameter; `v` is an identifier,
 - [ ] **Step 2: Run** `pnpm --filter @typed-clickhouse/lib build && cd packages/generator && pnpm exec tsx scripts/bench-validate.ts`. Expected: two lines, with each generated median below its closures median. Paste the output into the PR body.
 - [ ] **Step 3: Commit:** `git commit -m "chore(generator): add a validation benchmark script"`
 
+### Task 7b: Date and date-time checks without a regex
+
+Added during execution (ruling in the ledger). An early measurement on a reference project showed that a table whose rows hold seven date-time strings validates in about the same time as with 0.3.2. The generated check runs `generatedChecks.isFormatDateTime` seven times per row, and that function, like typia's, runs a regular expression that costs about 30 ns per call. That cost alone is about 85% of the row's time. Generated code cannot beat typia on such a table while both run the same regular expression. A spec bar of "faster than 0.3.2 on every table" needs a faster check that gives the same answer.
+
+**Files:**
+- Modify: `packages/lib/src/validation/internalChecks.ts` (`isFormatDate`, `isFormatDateTime`)
+- Test: `packages/lib/tests/format-date-scan.test.ts` (new)
+
+**Interfaces:**
+- Produces:
+  - `export function scanDate(str: string): boolean` and `export function scanDateTime(str: string): boolean` in `internalChecks.ts`. They are not exported from lib's public entries.
+  - `isFormatDate` and `isFormatDateTime` keep their names, their signatures `(str: unknown) => boolean`, and their place in `INTERNAL_CHECKS`. Each calls its scanner when given a string, and its regular expression otherwise. So the generated checks, the trees and `generatedChecks` all use the new code, and nothing else changes.
+
+**The rule:**
+- For a string, each function walks the string's char codes and returns exactly what `FORMAT_DATE.test(str)` or `FORMAT_DATE_TIME.test(str)` returns.
+- For anything that is not a string, it calls the regular expression as today, because `RegExp.prototype.test` turns its argument into a string first.
+- Both regular expressions stay in the file. They are the reference, and they are what the tests compare against.
+- The accepted language is that of the regular expressions:
+  - Date: four ASCII digits, `-`, a month from `01` to `12`, `-`, a day from `01` to `31` (with no per-month check), then the end of the string.
+  - Date-time:
+    - the date, then a separator: `T`, `t`, or any character `/\s/` matches;
+    - an hour from `00` to `23`, `:`, a minute from `00` to `59`, `:`, a second from `00` to `59`;
+    - optionally `.` followed by 1 to 9 ASCII digits;
+    - then `Z`, `z`, or `+`/`-` followed by an hour from `00` to `23`, `:`, and a minute from `00` to `59`;
+    - then the end of the string.
+  - The `i` flag is what lets `t` and `z` match.
+- The separator set is the engine's `\s`. Write it as a list of code units, and pin it with the exhaustive test below rather than trusting the list.
+
+- [ ] **Step 1: Write the failing tests** in `format-date-scan.test.ts`. Each one asserts, for every `s`, that `scanDate(s)` or `scanDateTime(s)` strictly equals `FORMAT_DATE.test(s)` or `FORMAT_DATE_TIME.test(s)`, and that `INTERNAL_CHECKS.isFormatDate(s)` or `INTERNAL_CHECKS.isFormatDateTime(s)` does too. Export the two regular expressions for the test if they are not exported already.
+  - **Exhaustive single-position substitution.** Take the valid templates `2026-10-01`, `2026-10-01T00:00:00Z`, `2026-10-01T23:59:59.123456789+23:59` and `2026-10-01 00:00:00-00:00`. For every position, replace the character with each of the 65,536 UTF-16 code units in turn. Also insert one code unit at each position, and delete each position.
+  - **Boundaries.** Months `00` to `13`. Days `00` to `32`. Hours `00` to `24`. Minutes and seconds `00` to `60`. Fractions of 0 to 11 digits. Every prefix of each template. Each template followed by `\n`, by ` ` and by `Z`.
+  - **Fuzz.** One million strings from a seeded generator (seed 1), made by applying 1 to 3 random edits (replace, insert, delete) to the templates. The edits draw from digits, `-:+.TtZz`, the `\s` set, and random code units, lone surrogates included.
+  - **Not a string.** `undefined`, `null`, `20261001`, `{ toString: () => "2026-10-01" }` and `["2026-10-01T00:00:00Z"]` give the regular expression's verdict.
+  - Each group reports how many inputs were accepted and how many were refused, and asserts that both numbers are above zero.
+- [ ] **Step 2: Run** `cd packages/lib && pnpm exec tsup --no-dts && pnpm exec mocha --timeout 120000 -r './ts-node-register-for-mocha.mjs' tests/format-date-scan.test.ts`. Expected: FAIL, because `scanDate` and `scanDateTime` do not exist yet.
+- [ ] **Step 3: Implement** the two scanners in `internalChecks.ts`.
+- [ ] **Step 4: Run** the step-2 command, then the lib suite, the generator suite (its differential and parity tests run these checks) and the core build and test. Expected: all PASS.
+- [ ] **Step 5: Measure** the time per call on 1,000 distinct valid date-time strings, for the regular expression and for the scanner, with 3 warm-ups and 5 timed runs of 2,000,000 calls each. Report the median in ns per call. Expected: the scanner is faster.
+- [ ] **Step 6: Commit:** `git commit -m "perf(lib): check dates and date-times without a regex, with the same verdicts"`
+
 ### Task 8: Generator speed (secondary, does not gate the release)
 
 **Files:**
