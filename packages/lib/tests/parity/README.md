@@ -48,8 +48,8 @@ git log --diff-filter=A --format=%H -- packages/lib/tests/parity/capture-verdict
 git show 61ab816:packages/lib/tests/parity/capture-verdicts.ts
 ```
 
-Command, run from `packages/lib` on that commit (or the base commit), with the
-plugin-based `ts-node-patch-for-mocha.mjs` that existed then:
+Command, run from `packages/lib` on that commit, with the plugin-based
+`ts-node-patch-for-mocha.mjs` that existed then:
 
 ```sh
 pnpm exec tsup --no-dts && \

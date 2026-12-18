@@ -7,10 +7,10 @@
 **typed-clickhouse** is a type-safe, code-first schema and migration tool for
 ClickHouse.
 
-You declare your tables and views as TypeScript types. A compiler plugin
-derives the ClickHouse schema from those types at build time. The CLI diffs
-that schema against a live database, shows you the migration plan, and applies
-it.
+You declare your tables and views as TypeScript types. A generator derives the
+ClickHouse schema from those types and writes it to a file you commit. The CLI
+diffs that schema against a live database, shows you the migration plan, and
+applies it.
 
 - **Diff** your declared schema against a live database
 - **Review** the generated migration plan before anything runs
@@ -24,39 +24,31 @@ just schema-as-code and migrations for ClickHouse.
 
 | Package | What it is |
 | --- | --- |
-| [`@typed-clickhouse/core`](packages/core) | The TypeScript library: `OlapTable`, `MaterializedView`, the typed query layer, and the compiler plugin |
-| `@typed-clickhouse/cli` | The `typed-clickhouse` CLI, a Rust binary distributed through npm |
+| [`@typed-clickhouse/core`](packages/core) | The TypeScript library: `OlapTable`, `MaterializedView`, and the typed query layer |
+| `@typed-clickhouse/cli` | The `typed-clickhouse` CLI, a Rust binary distributed through npm, with the model generator (`tch-generate`, `tch-build`) |
 
 ## Installation
 
 ```bash
 npm install @typed-clickhouse/core
-npm install -D @typed-clickhouse/cli ts-patch typia typescript
+npm install -D @typed-clickhouse/cli typescript
 ```
 
-The compiler plugin is what turns `new OlapTable<Event>("events")` into a real
-schema, so it is not optional. Add it to your `tsconfig.json`:
+You need TypeScript 6.0 or later and Node 20.16 or later.
 
-```json
-{
-  "compilerOptions": {
-    "plugins": [
-      { "transform": "@typed-clickhouse/core/compilerPlugin" },
-      { "transform": "typia/lib/transform" }
-    ]
-  }
-}
-```
-
-Then activate it and build with `tspc` instead of `tsc`:
+The CLI reads your model types and writes `app/tch.generated.ts`. That file is
+what turns `new OlapTable<Event>("events", {}, models.events)` into a real
+schema. Commit it: every `OlapTable` and `MaterializedView` takes its entry from
+the file as its last argument.
 
 ```bash
-npx ts-patch install
-npx tspc
+npx typed-clickhouse generate models
 ```
 
-Full plugin setup, including what the error message looks like when it isn't
-wired up, is in the [`@typed-clickhouse/core` README](packages/core/README.md).
+There is no compiler plugin. Your project builds with plain `tsc`.
+
+How to keep the file up to date, including a check for CI, is in the
+[`@typed-clickhouse/core` README](packages/core/README.md#generating-model-metadata).
 
 ## Quick start
 
@@ -80,24 +72,32 @@ use_ssl = false
 ```typescript
 // app/index.ts
 import { OlapTable } from "@typed-clickhouse/core";
+import { models } from "./tch.generated";
 
-interface Event {
+export interface Event {
   id: string;
   createdAt: Date;
   label: string;
 }
 
-export const events = new OlapTable<Event>("events", {
-  orderByFields: ["id", "createdAt"],
-});
+export const events = new OlapTable<Event>(
+  "events",
+  { orderByFields: ["id", "createdAt"] },
+  models.events,
+);
 ```
 
-**3. See what would change:**
+`./tch.generated` does not exist yet. The next step writes it.
+
+**3. Generate the models and see what would change:**
 
 ```bash
-npx tspc
+npx typed-clickhouse generate models
 npx typed-clickhouse plan
 ```
+
+`plan` and the other commands that read your code regenerate the file before
+they compile, so the CLI never reads a stale one.
 
 **4. Apply it:**
 
@@ -118,9 +118,11 @@ than created from it, `db pull` writes their definitions into your project:
 npx typed-clickhouse db pull --clickhouse-url clickhouse://user:pass@host:9440/db
 ```
 
-Definitions land in `app/externalModels.ts` by default. Pulled tables are
-marked externally managed, which means `migrate` will never create or drop
-them — the database stays the owner of their existence.
+Definitions land in `app/externalModels.ts` by default. Each table takes its
+entry from `tch.generated.ts`, so run `npx typed-clickhouse generate models`
+after a pull. Pulled tables are marked externally managed, which means
+`migrate` will never create or drop them — the database stays the owner of
+their existence.
 
 ## Commands
 
@@ -137,6 +139,7 @@ them — the database stays the owner of their existence.
 | `truncate` | Delete all rows, or the last N rows, from tables |
 | `db pull` | Import existing table definitions into your project |
 | `generate migration` | Write the migration plan to files |
+| `generate models` | Write `tch.generated.ts`, the schema metadata your tables and views take; `--check` writes nothing and exits 1 if the file is out of date |
 | `generate hash-token` | Generate an API key hash and bearer token pair |
 | `logs` | View the CLI logs |
 
@@ -155,7 +158,7 @@ optional.
 ## Documentation
 
 - [`@typed-clickhouse/core` README](packages/core/README.md) — library API,
-  compiler plugin setup, and serverless configuration
+  generating model metadata, and serverless configuration
 - [`MIGRATION.md`](MIGRATION.md) — moving a project over from the predecessor
   tool
 - [`AGENTS.md`](AGENTS.md) — building this repository, running the tests, and

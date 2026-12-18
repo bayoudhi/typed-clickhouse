@@ -2,7 +2,7 @@
 
 Multi-language monorepo (Rust CLI + TypeScript library) using PNPM workspaces, Turbo Repo, and Cargo workspace.
 
-**CRITICAL**: Run `cargo build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `pnpm --filter @typed-clickhouse/lib test` before committing. When changing the serverless library, verify the golden schema baseline still reproduces (`cd packages/core && pnpm build && pnpm test && ./tests/golden.test.sh`). Logs: `~/.tch/*-cli.log`. Always format the code.
+**CRITICAL**: Run `cargo build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`, `pnpm --filter @typed-clickhouse/lib test`, and the generator's tests (`pnpm --filter @typed-clickhouse/lib build && pnpm --filter @typed-clickhouse/generator test`) before committing. When changing the serverless library or the generator, verify the golden schema baseline still reproduces (see "Golden gate" under Testing Philosophy). Logs: `~/.tch/*-cli.log`. Always format the code.
 
 ## Build & Development Commands
 
@@ -21,9 +21,12 @@ Multi-language monorepo (Rust CLI + TypeScript library) using PNPM workspaces, T
   and lints on a different compiler than the one that builds releases.
 
 ### TypeScript
-- **Test lib**: `cd packages/lib && pnpm test` (189 tests, mocha)
+- **Test lib**: `cd packages/lib && pnpm test` (mocha, registered by `packages/lib/ts-node-register-for-mocha.mjs`; no compiler plugin is involved). One file: `pnpm exec mocha --timeout 15000 -r ./ts-node-register-for-mocha.mjs tests/<file>.test.ts`
 - **Typecheck**: `cd packages/lib && pnpm typecheck`
 - **Build serverless library**: `pnpm --filter @typed-clickhouse/core build`
+- **Test generator**: `pnpm --filter @typed-clickhouse/lib build && pnpm --filter @typed-clickhouse/generator test` (mocha). Build lib first, with declarations: lib's `test` runs `tsup --no-dts`, which wipes them, and the generator's end-to-end tests type-check a project against them.
+- **Typecheck generator**: `pnpm --filter @typed-clickhouse/generator typecheck`
+- **Run the generator on a project**: build the bundles (`pnpm --filter @typed-clickhouse/lib exec tsup --no-dts && pnpm --filter @typed-clickhouse/cli build`), then `node apps/cli-npm/dist/tch-generate.js [--check]` or `tch-build.js` in the project directory. The same two files are the `tch-generate` and `tch-build` binaries of `@typed-clickhouse/cli`.
 
 ## Code Style Guidelines
 
@@ -48,6 +51,7 @@ Multi-language monorepo (Rust CLI + TypeScript library) using PNPM workspaces, T
 - **`apps/cli/`**: the Rust CLI
 - **`apps/cli-npm/`**: npm wrapper that ships the CLI binaries
 - **`packages/lib/`**: TypeScript library source
+- **`packages/generator/`**: the model generator (`generate models` / `tch-generate`, and `tch-build`). Private: `apps/cli-npm` bundles it, and it reads types with TypeScript 7, never with the project's compiler
 - **`packages/core/`**: the published serverless library
 - **`packages/ts-config/`**: shared TypeScript config
 - **`packages/protobuf/`**: `.proto` definitions; `apps/cli/build.rs` generates Rust from these
@@ -55,8 +59,19 @@ Multi-language monorepo (Rust CLI + TypeScript library) using PNPM workspaces, T
 ## Testing Philosophy
 
 - **Library tests** (`packages/lib/tests/`): unit tests colocated with the library
-- **Golden gate** (`packages/core/tests/`): asserts the compiler
-  plugin's emitted schema does not drift from the captured baseline
+- **Generator tests** (`packages/generator/tests/`): read types from small
+  temporary projects and check the columns, validation trees and generated file
+  they produce, the `tch-build` compile, and the validators against the
+  parity corpus (`packages/lib/tests/parity/`)
+- **Golden gate** (`packages/core/tests/golden.test.sh`): builds a fixture with
+  `tch-build` and asserts the schema it emits does not drift from the captured
+  baseline (`golden/baseline.json`). It packs core and installs it with the
+  project's own TypeScript, and CI runs it once per supported compiler:
+  `PROJECT_TS=6.0.3` and `PROJECT_TS=7.1.2` (6.0.3 by default). It runs the
+  bundled CLI, so build first: `pnpm --filter @typed-clickhouse/lib exec tsup
+  --no-dts && pnpm --filter @typed-clickhouse/core build && pnpm --filter
+  @typed-clickhouse/cli build`. `packages/core/tests/hoisting-regression.sh`
+  does the same under pnpm's strict layout.
 - **Live-server tests** (`apps/cli/src/infrastructure/olap/clickhouse/*_live.rs`):
   run against a real ClickHouse and are skipped unless `TC_LIVE_CLICKHOUSE=1`.
   Start one with `docker compose -f docker-compose.test.yml up -d --wait`, then
@@ -95,8 +110,9 @@ users; the short version for contributors:
   the release workflow.
 - `OLD_PROJECT_CONFIG_FILE = "moose.config.toml"` — the fallback that keeps
   existing projects loading.
-- `@514labs/moose-lib` in tests and the compiler plugin — a real, third-party
-  published package this one is interoperability-compatible with.
+- `@514labs/moose-lib` in `release.yaml`'s guard — a real, third-party
+  published package. The release fails if `packages/core/dist/` still refers to
+  it. Nothing else in the tree uses the name.
 
 ## Release
 
@@ -114,8 +130,8 @@ dry run (`workflow_dispatch`).
   binary, and Apache-2.0 propagates any upstream `NOTICE`. The `third-party-notices` job runs
   `scripts/gen-third-party-notices.sh` on every run, including dry runs: it
   uses `cargo-about` for the crates, resolves `commander` for the bundle and
-  embeds typia's licence text (typia is not a dependency once the compiler
-  plugin is gone, so there is no file to resolve).
+  embeds typia's licence text (typia is not a dependency, so there is no
+  file to resolve).
   The result is uploaded as a build artifact and downloaded by both
   `build-binaries` and `publish-library` before they publish, and
   it is listed in the `files` allowlist of `packages/core/package.json` and
