@@ -185,7 +185,8 @@ describe("generateModels", function () {
       expect(readGenerated(root)).to.equal(first);
       expect(first).not.to.include("\r");
       expect(first).not.to.include(root);
-      expect(first.endsWith("};\n")).to.equal(true);
+      // The row checks' helpers follow `models`
+      expect(first.endsWith("\n}\n")).to.equal(true);
       expect(
         generateModels({ projectRoot: root, check: true }).status,
       ).to.equal("unchanged");

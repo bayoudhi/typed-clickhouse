@@ -1,14 +1,21 @@
 import * as path from "node:path";
 import { getSourceDir } from "@typed-clickhouse/lib/compiler-config";
 import type { Column } from "@typed-clickhouse/lib/dataModels/dataModelTypes";
+import {
+  compactColumns,
+  toInsertableNode,
+} from "@typed-clickhouse/lib/generator-runtime";
 import type {
   ExpressionSource,
   PropertyNode,
   TagCheck,
   ValidationNode,
 } from "@typed-clickhouse/lib/validation/ir";
-import { createScanner, SyntaxKind } from "typescript/ast";
+import { CheckWriter, isHelperName } from "./checks";
 import { GeneratorError } from "./errors";
+import { renameInput, stringLiteral, UnsafeExpression } from "./expression";
+
+export { renameInput, UnsafeExpression } from "./expression";
 
 /** What the generated file holds for one resource. */
 export interface GeneratedEntry {
@@ -37,10 +44,14 @@ const HEADER =
 
 const CORE = "@typed-clickhouse/core";
 
-/** Names the generated file declares itself: an import never takes them. */
+/**
+ * Names the generated file declares or imports itself: a row type's import
+ * never takes them, nor a helper's name (see {@link isHelperName}).
+ */
 const RESERVED_NAMES: ReadonlySet<string> = new Set([
   "GeneratedTable",
   "GeneratedView",
+  "generatedChecks",
   "models",
 ]);
 
@@ -52,6 +63,13 @@ const MAX_WIDTH = 80;
  * order, give the same bytes on any machine: keys and imports are sorted,
  * import paths are relative to `generatedFilePath` and use `/`, and lines end
  * in `\n`.
+ *
+ * Each table gets `is`, its row check written out as code by a
+ * {@link CheckWriter}, and `insertIs`, the check for an insert, when a column
+ * is ALIAS, MATERIALIZED or DEFAULT, so that the two can differ. The checks'
+ * helper functions follow `models`, numbered in the order the entries are
+ * written. The file imports `generatedChecks` from core, at run time, only
+ * when a check calls one of them.
  *
  * Type imports of row types end in `.js` when `esm` is set, as ESM
  * (`nodenext`) projects need. An expression check whose `$input` is not only
@@ -69,11 +87,17 @@ export function emitGeneratedFile(
     return lines.join("\n");
   }
 
+  const checks = new CheckWriter();
+  const properties = sorted.flatMap((entry) => entryLines(entry, checks));
+
   const generatedTypes = [
     ...(sorted.some((e) => e.kind === "table") ? ["GeneratedTable"] : []),
     ...(sorted.some((e) => e.kind === "view") ? ["GeneratedView"] : []),
   ];
   lines.push(`import type { ${generatedTypes.join(", ")} } from "${CORE}";`);
+  if (checks.usesGeneratedChecks) {
+    lines.push(`import { generatedChecks } from "${CORE}";`);
+  }
 
   const imports = new TypeImports(options.generatedFilePath, options.esm);
   for (const entry of sorted) {
@@ -91,27 +115,38 @@ export function emitGeneratedFile(
       : imports.localName(entry.rowTypeImport);
     lines.push(`  readonly ${stringLiteral(entry.key)}: ${generic}<${row}>;`);
   }
-  lines.push("} = {");
-  for (const entry of sorted) {
-    lines.push(...entryLines(entry));
-  }
-  lines.push("};", "");
+  lines.push("} = {", ...properties, "};");
+  const helpers = checks.declarations();
+  if (helpers.length > 0) lines.push("", ...helpers);
+  lines.push("");
   return lines.join("\n");
 }
 
-/** The lines of `entry`'s property in `models`. */
-function entryLines(entry: GeneratedEntry): string[] {
+/**
+ * The lines of `entry`'s property in `models`, writing the helpers of a
+ * table's checks with `checks`.
+ */
+function entryLines(entry: GeneratedEntry, checks: CheckWriter): string[] {
   const indent = "    ";
+  const columns = JSON.stringify(compactColumns(entry.columns));
   const lines = [
     `  ${stringLiteral(entry.key)}: {`,
     `${indent}kind: ${stringLiteral(entry.kind)},`,
     `${indent}key: ${stringLiteral(entry.key)},`,
-    `${indent}columns: JSON.parse(${stringLiteral(JSON.stringify(entry.columns))}),`,
+    `${indent}columns: JSON.parse(${singleQuotedLiteral(columns)}),`,
   ];
   if (entry.validation !== undefined) {
+    const validation = entry.validation;
     let tree: Value;
+    let is: string;
+    let insertIs: string | undefined;
     try {
-      tree = nodeValue(entry.validation);
+      tree = nodeValue(validation);
+      is = checks.rootHelper(validation);
+      insertIs =
+        insertDiffers(entry.columns) ?
+          checks.rootHelper(toInsertableNode(validation, entry.columns))
+        : undefined;
     } catch (e) {
       if (!(e instanceof UnsafeExpression)) throw e;
       throw new GeneratorError(
@@ -120,11 +155,28 @@ function entryLines(entry: GeneratedEntry): string[] {
       );
     }
     const prefix = "validation: ";
-    lines.push(`${indent}${prefix}${render(tree, indent, prefix.length)},`);
+    lines.push(
+      `${indent}${prefix}${render(tree, indent, prefix.length)},`,
+      `${indent}is: ${is},`,
+    );
+    if (insertIs !== undefined) lines.push(`${indent}insertIs: ${insertIs},`);
   }
   lines.push("  },");
   return lines;
 }
+
+/**
+ * Whether an insert's check can differ from the row's: a column is ALIAS or
+ * MATERIALIZED, which `toInsertableNode` drops, or DEFAULT, which it makes
+ * optional. Otherwise core checks an insert with `is`.
+ */
+const insertDiffers = (columns: readonly Column[]): boolean =>
+  columns.some(
+    (column) =>
+      column.alias != null ||
+      column.materialized != null ||
+      column.default != null,
+  );
 
 /**
  * The row types the file imports, with the local name each gets: its export
@@ -181,7 +233,9 @@ class TypeImports {
     for (const specifier of this.sortedPaths()) {
       for (const name of this.sortedNames(specifier)) {
         let local = name;
-        for (let n = 2; used.has(local); n++) local = `${name}_${n}`;
+        for (let n = 2; used.has(local) || isHelperName(local); n++) {
+          local = `${name}_${n}`;
+        }
         used.add(local);
         names.set(importId(specifier, name), local);
       }
@@ -301,14 +355,6 @@ function tagValue(check: TagCheck<ExpressionSource>): Value {
   };
 }
 
-/** Why an expression cannot be written out as a check function. */
-export class UnsafeExpression extends Error {
-  constructor(source: string, reason: string) {
-    super(`the tag check ${stringLiteral(source)} ${reason}`);
-    this.name = "UnsafeExpression";
-  }
-}
-
 /**
  * The validation tree's expressions, each checked as {@link checkFunction}
  * does. Throws an {@link UnsafeExpression} for the first one that cannot be
@@ -330,183 +376,6 @@ export function checkFunction(source: string): string {
   return source.includes("$input") ?
       `(input: any) => (${body})`
     : `() => (${body})`;
-}
-
-/** A generated check's own local: `$0`, `$1`… */
-const LOCAL = /^\$\d+$/;
-
-/**
- * `source`, an expression over `$input`, with `$input` renamed `name`, for
- * the generated file to write out as code where `name` holds the checked
- * value.
- *
- * The rename is made on tokens. It fails with an {@link UnsafeExpression}
- * when `$input` appears anywhere but as the identifier (inside a string, a
- * regular expression, a comment or a longer name), when it names a property
- * rather than the value (after `.` or `?.`, or as an object literal's key:
- * `{ $input: … }`, `{ $input }`), whose name the rename would change, when
- * the source reads a variable named `input`, `name` or like a generated
- * check's local (`$0`, `$1`…), which the code it is written into would
- * capture, when the source has a comment or a token the scanner does not
- * know, or when it is not a single expression: a bracket closed that it did
- * not open, or left open, or a `;` outside every bracket would end the code
- * it is written into early, or run code after it.
- */
-export function renameInput(source: string, name: string): string {
-  const scanner = createScanner(false, undefined, source);
-  const inputs: number[] = [];
-  // The brackets open where the scanner is: `(`, `[`, `{`, and a template's
-  // `${`, which a `}` closes too.
-  const open: ("(" | "[" | "{" | "template")[] = [];
-  const notOneExpression = () =>
-    new UnsafeExpression(source, "is not a single expression");
-  let previous: SyntaxKind | undefined;
-  // `$input` just after a `{` or a `,` inside braces: the token after it says
-  // whether it is a key (`$input:`, `$input(`, `$input =`) or shorthand
-  // (`$input,`, `$input }`).
-  let maybeKey = false;
-  for (let token = scanner.scan(); token !== SyntaxKind.EndOfFile; ) {
-    if (
-      token === SyntaxKind.SingleLineCommentTrivia ||
-      token === SyntaxKind.MultiLineCommentTrivia
-    ) {
-      throw new UnsafeExpression(source, "has a comment");
-    }
-    if (
-      token === SyntaxKind.WhitespaceTrivia ||
-      token === SyntaxKind.NewLineTrivia
-    ) {
-      token = scanner.scan();
-      continue;
-    }
-    if (
-      (token === SyntaxKind.SlashToken ||
-        token === SyntaxKind.SlashEqualsToken) &&
-      regularExpressionCanFollow(previous)
-    ) {
-      token = scanner.reScanSlashToken();
-    }
-    if (maybeKey) {
-      if (
-        token === SyntaxKind.ColonToken ||
-        token === SyntaxKind.CommaToken ||
-        token === SyntaxKind.CloseBraceToken ||
-        token === SyntaxKind.OpenParenToken ||
-        token === SyntaxKind.EqualsToken
-      ) {
-        throw new UnsafeExpression(source, "has $input as a property name");
-      }
-      maybeKey = false;
-    }
-    if (token === SyntaxKind.TemplateHead) {
-      open.push("template");
-    } else if (token === SyntaxKind.OpenParenToken) {
-      open.push("(");
-    } else if (token === SyntaxKind.OpenBracketToken) {
-      open.push("[");
-    } else if (token === SyntaxKind.OpenBraceToken) {
-      open.push("{");
-    } else if (token === SyntaxKind.CloseParenToken) {
-      if (open.pop() !== "(") throw notOneExpression();
-    } else if (token === SyntaxKind.CloseBracketToken) {
-      if (open.pop() !== "[") throw notOneExpression();
-    } else if (token === SyntaxKind.CloseBraceToken) {
-      const closed = open.pop();
-      if (closed === "template") {
-        token = scanner.reScanTemplateToken(false);
-        if (token === SyntaxKind.TemplateMiddle) open.push("template");
-      } else if (closed !== "{") {
-        throw notOneExpression();
-      }
-    } else if (token === SyntaxKind.SemicolonToken && open.length === 0) {
-      throw notOneExpression();
-    }
-    if (token === SyntaxKind.Unknown || scanner.isUnterminated()) {
-      throw new UnsafeExpression(source, "is not a complete expression");
-    }
-    if (token === SyntaxKind.Identifier) {
-      const identifier = scanner.getTokenValue();
-      if (identifier === "$input") {
-        if (scanner.getTokenText() !== "$input") {
-          throw new UnsafeExpression(source, "spells $input with escapes");
-        }
-        if (
-          previous === SyntaxKind.DotToken ||
-          previous === SyntaxKind.QuestionDotToken
-        ) {
-          throw new UnsafeExpression(source, "has $input as a property name");
-        }
-        maybeKey =
-          (previous === SyntaxKind.OpenBraceToken ||
-            previous === SyntaxKind.CommaToken) &&
-          open[open.length - 1] === "{";
-        inputs.push(scanner.getTokenStart());
-      } else if (
-        (identifier === "input" ||
-          identifier === name ||
-          LOCAL.test(identifier)) &&
-        previous !== SyntaxKind.DotToken &&
-        previous !== SyntaxKind.QuestionDotToken
-      ) {
-        throw new UnsafeExpression(
-          source,
-          `reads a variable named ${identifier}`,
-        );
-      }
-    }
-    previous = token;
-    token = scanner.scan();
-  }
-  if (open.length > 0) throw notOneExpression();
-
-  for (
-    let at = source.indexOf("$input");
-    at !== -1;
-    at = source.indexOf("$input", at + 1)
-  ) {
-    if (!inputs.includes(at)) {
-      throw new UnsafeExpression(
-        source,
-        "has $input where it is not the checked value",
-      );
-    }
-  }
-
-  let renamed = source;
-  for (const at of [...inputs].reverse()) {
-    renamed = renamed.slice(0, at) + name + renamed.slice(at + "$input".length);
-  }
-  return renamed;
-}
-
-/**
- * Whether a `/` after `previous` starts a regular expression rather than a
- * division: it does unless `previous` ends an operand.
- */
-function regularExpressionCanFollow(previous: SyntaxKind | undefined): boolean {
-  switch (previous) {
-    case SyntaxKind.Identifier:
-    case SyntaxKind.PrivateIdentifier:
-    case SyntaxKind.NumericLiteral:
-    case SyntaxKind.BigIntLiteral:
-    case SyntaxKind.StringLiteral:
-    case SyntaxKind.NoSubstitutionTemplateLiteral:
-    case SyntaxKind.TemplateTail:
-    case SyntaxKind.RegularExpressionLiteral:
-    case SyntaxKind.CloseParenToken:
-    case SyntaxKind.CloseBracketToken:
-    case SyntaxKind.CloseBraceToken:
-    case SyntaxKind.ThisKeyword:
-    case SyntaxKind.SuperKeyword:
-    case SyntaxKind.TrueKeyword:
-    case SyntaxKind.FalseKeyword:
-    case SyntaxKind.NullKeyword:
-    case SyntaxKind.PlusPlusToken:
-    case SyntaxKind.MinusMinusToken:
-      return false;
-    default:
-      return true;
-  }
 }
 
 // Rendering.
@@ -580,13 +449,18 @@ const propertyKey = (key: string): string =>
   /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) ? key : stringLiteral(key);
 
 /**
- * `text` as a double-quoted string literal. JSON's escaping, plus the two line
- * separators, which only ES2019 allows unescaped in a string.
+ * `json`, JSON text, as a single-quoted string literal, which spares the
+ * escaping of every `"` in it. JSON text holds no line break but the two line
+ * separators, which only ES2019 allows unescaped in a string, so `\`, `'`
+ * and those two are all it escapes.
  */
-export function stringLiteral(text: string): string {
-  return JSON.stringify(text)
-    .replace(/\u2028/g, "\\u2028")
-    .replace(/\u2029/g, "\\u2029");
+function singleQuotedLiteral(json: string): string {
+  const escaped = json.replace(/[\\'\u2028\u2029]/g, (c) =>
+    c === "\u2028" ? "\\u2028"
+    : c === "\u2029" ? "\\u2029"
+    : `\\${c}`,
+  );
+  return `'${escaped}'`;
 }
 
 /** Orders strings by UTF-16 code units, the same on every machine. */

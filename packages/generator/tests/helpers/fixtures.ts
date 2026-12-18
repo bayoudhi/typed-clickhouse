@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { API, ModuleKind, ScriptTarget } from "typescript/sync";
+import { INTERNAL_CHECKS } from "../../../lib/src/validation/internalChecks";
 
 /** lib's source entry, which `@typed-clickhouse/core` maps to in fixtures. */
 export const LIB_ENTRY = path.resolve(
@@ -75,9 +76,16 @@ export function writeFiles(
 }
 
 /**
+ * What a generated file takes from `@typed-clickhouse/core` at run time: the
+ * internal checks its row checks call, from lib's source.
+ */
+const CORE_AT_RUNTIME = { generatedChecks: INTERNAL_CHECKS };
+
+/**
  * The `models` object a generated file exports, evaluated: the file
- * transpiled to CommonJS by TypeScript 7 and run. Its imports are type-only,
- * so it needs no module at runtime.
+ * transpiled to CommonJS by TypeScript 7 and run. Its only runtime import is
+ * `generatedChecks` from core, which gets lib's internal checks; any other
+ * module it required would fail.
  */
 export function loadModels(source: string): Record<string, any> {
   const api = new API({ cwd: os.tmpdir() });
@@ -90,12 +98,13 @@ export function loadModels(source: string): Record<string, any> {
       fileName: "tch.generated.ts",
     });
     const module = { exports: {} as Record<string, any> };
-    const requireNothing = (id: string): never => {
+    const requireCore = (id: string): typeof CORE_AT_RUNTIME => {
+      if (id === "@typed-clickhouse/core") return CORE_AT_RUNTIME;
       throw new Error(`the generated file required ${id} at runtime`);
     };
     new Function("exports", "require", "module", outputText)(
       module.exports,
-      requireNothing,
+      requireCore,
       module,
     );
     return module.exports.models;

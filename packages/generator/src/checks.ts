@@ -8,7 +8,7 @@ import type {
   TagCheck,
   ValidationNode,
 } from "@typed-clickhouse/lib/validation/ir";
-import { renameInput, stringLiteral } from "./emit";
+import { renameInput, stringLiteral } from "./expression";
 
 type Node = ValidationNode<ExpressionSource>;
 type ObjectNode = Extract<Node, { kind: "object" }>;
@@ -303,6 +303,9 @@ export class CheckWriter {
 }
 
 const helperName = (index: number): string => `$tch${index}`;
+
+/** Whether `name` is one a helper may take: `$tch0`, `$tch1`… */
+export const isHelperName = (name: string): boolean => /^\$tch\d+$/.test(name);
 
 /** A helper's locals, `$0`, `$1`… in order. */
 class Locals {
