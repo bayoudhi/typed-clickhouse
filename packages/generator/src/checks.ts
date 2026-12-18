@@ -1,4 +1,5 @@
 import {
+  INTERNAL_CHECK_NAMES,
   NUMERIC_TYPE_BOUNDS,
   type InternalCheckName,
 } from "@typed-clickhouse/lib/generator-runtime";
@@ -43,6 +44,12 @@ type Check = "always" | "never" | Code;
  * A check that is always true is left out, its value not even read, and a
  * helper whose check does not depend on its argument takes none: the written
  * code has no unused local or parameter.
+ *
+ * A root helper returns `true` or `false`, as the closures' `is` does: an
+ * object's or a tuple's always does, and another root's result is coerced
+ * with `!!`, since an expression tag may return any value. Element and rest
+ * helpers are only called through `every`, which reads the result as a
+ * condition.
  */
 export class CheckWriter {
   private readonly helpers: string[] = [];
@@ -62,7 +69,9 @@ export class CheckWriter {
     const written = this.helpers.length;
     const calledGeneratedChecks = this.callsGeneratedChecks;
     try {
-      return this.helper(node);
+      return node.kind === "object" || node.kind === "tuple" ?
+          this.helper(node)
+        : this.valueHelper(node, true);
     } catch (e) {
       this.helpers.length = written;
       this.callsGeneratedChecks = calledGeneratedChecks;
@@ -79,13 +88,28 @@ export class CheckWriter {
   private helper(node: Node): string {
     if (node.kind === "object") return this.objectHelper(node);
     if (node.kind === "tuple") return this.tupleHelper(node);
+    return this.valueHelper(node, false);
+  }
+
+  /**
+   * A one-line helper that returns `node`'s check of its argument, coerced to
+   * a boolean when `boolean` is set.
+   */
+  private valueHelper(node: Node, boolean: boolean): string {
     const index = this.reserve();
     const name = helperName(index);
     const check = this.check(node);
-    this.helpers[index] =
-      typeof check === "string" ?
-        `function ${name}(): boolean { return ${check === "always"}; }`
-      : `function ${name}(input: any): boolean { return ${check.code("input")}; }`;
+    if (typeof check === "string") {
+      this.helpers[index] =
+        `function ${name}(): boolean { return ${check === "always"}; }`;
+    } else {
+      const result =
+        !boolean ? check.code("input")
+        : check.grouped ? `!!${check.code("input")}`
+        : `!!(${check.code("input")})`;
+      this.helpers[index] =
+        `function ${name}(input: any): boolean { return ${result}; }`;
+    }
     return name;
   }
 
@@ -251,7 +275,10 @@ export class CheckWriter {
       const { min, max, integer } = NUMERIC_TYPE_BOUNDS[tag.name];
       return `${integer ? `Math.floor(${value}) === ${value} && ` : ""}${String(min)} <= ${value} && ${value} <= ${String(max)}`;
     }
-    if (!FORMAT_CHECK.test(tag.name)) {
+    if (
+      !INTERNAL_CHECK_NAMES.has(tag.name) ||
+      !tag.name.startsWith("isFormat")
+    ) {
       throw new Error(`Unknown internal check "${tag.name}"`);
     }
     this.callsGeneratedChecks = true;
@@ -335,9 +362,6 @@ const isNumericCheck = (
   name: InternalCheckName,
 ): name is keyof typeof NUMERIC_TYPE_BOUNDS =>
   Object.hasOwn(NUMERIC_TYPE_BOUNDS, name);
-
-/** The format checks' names: `generatedChecks.<name>` is written as is. */
-const FORMAT_CHECK = /^isFormat[A-Z][A-Za-z]*$/;
 
 // typia 9.7.2's _accessExpressionAsString, as compile.ts ports it: `.name`
 // when it is an identifier and not a reserved word, `["name"]` otherwise.

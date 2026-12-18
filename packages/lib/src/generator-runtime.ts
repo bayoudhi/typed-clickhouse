@@ -13,5 +13,8 @@
 
 export { compactColumns } from "./dataModels/compactColumns";
 export type { InternalCheckName } from "./validation/ir";
-export { NUMERIC_TYPE_BOUNDS } from "./validation/internalChecks";
+export {
+  INTERNAL_CHECK_NAMES,
+  NUMERIC_TYPE_BOUNDS,
+} from "./validation/internalChecks";
 export { toInsertableNode } from "./validation/insertable";

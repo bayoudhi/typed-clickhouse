@@ -342,13 +342,15 @@ const LOCAL = /^\$\d+$/;
  *
  * The rename is made on tokens. It fails with an {@link UnsafeExpression}
  * when `$input` appears anywhere but as the identifier (inside a string, a
- * regular expression, a comment or a longer name), when the source reads a
- * variable named `input`, `name` or like a generated check's local (`$0`,
- * `$1`…), which the code it is written into would capture, when the source
- * has a comment or a token the scanner does not know, or when it is not a
- * single expression: a bracket closed that it did not open, or left open, or
- * a `;` outside every bracket would end the code it is written into early,
- * or run code after it.
+ * regular expression, a comment or a longer name), when it names a property
+ * rather than the value (after `.` or `?.`, or as an object literal's key:
+ * `{ $input: … }`, `{ $input }`), whose name the rename would change, when
+ * the source reads a variable named `input`, `name` or like a generated
+ * check's local (`$0`, `$1`…), which the code it is written into would
+ * capture, when the source has a comment or a token the scanner does not
+ * know, or when it is not a single expression: a bracket closed that it did
+ * not open, or left open, or a `;` outside every bracket would end the code
+ * it is written into early, or run code after it.
  */
 export function renameInput(source: string, name: string): string {
   const scanner = createScanner(false, undefined, source);
@@ -359,6 +361,10 @@ export function renameInput(source: string, name: string): string {
   const notOneExpression = () =>
     new UnsafeExpression(source, "is not a single expression");
   let previous: SyntaxKind | undefined;
+  // `$input` just after a `{` or a `,` inside braces: the token after it says
+  // whether it is a key (`$input:`, `$input(`, `$input =`) or shorthand
+  // (`$input,`, `$input }`).
+  let maybeKey = false;
   for (let token = scanner.scan(); token !== SyntaxKind.EndOfFile; ) {
     if (
       token === SyntaxKind.SingleLineCommentTrivia ||
@@ -379,6 +385,18 @@ export function renameInput(source: string, name: string): string {
       regularExpressionCanFollow(previous)
     ) {
       token = scanner.reScanSlashToken();
+    }
+    if (maybeKey) {
+      if (
+        token === SyntaxKind.ColonToken ||
+        token === SyntaxKind.CommaToken ||
+        token === SyntaxKind.CloseBraceToken ||
+        token === SyntaxKind.OpenParenToken ||
+        token === SyntaxKind.EqualsToken
+      ) {
+        throw new UnsafeExpression(source, "has $input as a property name");
+      }
+      maybeKey = false;
     }
     if (token === SyntaxKind.TemplateHead) {
       open.push("template");
@@ -412,6 +430,16 @@ export function renameInput(source: string, name: string): string {
         if (scanner.getTokenText() !== "$input") {
           throw new UnsafeExpression(source, "spells $input with escapes");
         }
+        if (
+          previous === SyntaxKind.DotToken ||
+          previous === SyntaxKind.QuestionDotToken
+        ) {
+          throw new UnsafeExpression(source, "has $input as a property name");
+        }
+        maybeKey =
+          (previous === SyntaxKind.OpenBraceToken ||
+            previous === SyntaxKind.CommaToken) &&
+          open[open.length - 1] === "{";
         inputs.push(scanner.getTokenStart());
       } else if (
         (identifier === "input" ||

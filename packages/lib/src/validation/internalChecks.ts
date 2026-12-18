@@ -199,3 +199,12 @@ export const INTERNAL_CHECKS: Readonly<
   isTypeUint32,
   isTypeUint64,
 };
+
+/**
+ * The name of every internal check: `INTERNAL_CHECKS`' keys. The generator
+ * writes a format check as a call to the check of that name, and refuses a
+ * name that is not one of these, as `compileValidators` does.
+ */
+export const INTERNAL_CHECK_NAMES: ReadonlySet<InternalCheckName> = new Set(
+  Object.keys(INTERNAL_CHECKS) as InternalCheckName[],
+);

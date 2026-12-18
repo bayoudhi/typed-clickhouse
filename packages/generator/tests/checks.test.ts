@@ -13,7 +13,7 @@ import {
 } from "../../lib/src/validation";
 import { INTERNAL_CHECKS } from "../../lib/src/validation/internalChecks";
 import { CheckWriter } from "../src/checks";
-import { renameInput, UnsafeExpression } from "../src/emit";
+import { checkFunction, renameInput, UnsafeExpression } from "../src/emit";
 import { toRuntimeNode } from "./helpers/runtimeNode";
 
 type Node = ValidationNode<ExpressionSource>;
@@ -91,7 +91,7 @@ describe("CheckWriter", function () {
       "$tch0",
     );
     expect(writer.declarations()).to.deep.equal([
-      'function $tch0(input: any): boolean { return typeof input === "string" && generatedChecks.isFormatUuid(input); }',
+      'function $tch0(input: any): boolean { return !!(typeof input === "string" && generatedChecks.isFormatUuid(input)); }',
     ]);
     expect(writer.usesGeneratedChecks).to.equal(true);
   });
@@ -273,7 +273,7 @@ describe("CheckWriter", function () {
         ],
       }).declarations,
     ).to.deep.equal([
-      'function $tch0(input: any): boolean { return (input === "a\\u2028b" || input === 1.5 || input === true || typeof input === "bigint" && input.toString() === "-2"); }',
+      'function $tch0(input: any): boolean { return !!(input === "a\\u2028b" || input === 1.5 || input === true || typeof input === "bigint" && input.toString() === "-2"); }',
     ]);
     expect(write(object([], STRING)).declarations).to.deep.equal([
       [
@@ -306,7 +306,7 @@ describe("CheckWriter", function () {
     expect(
       write({ kind: "array", element: ANY, tags: [] }).declarations,
     ).to.deep.equal([
-      "function $tch0(input: any): boolean { return Array.isArray(input); }",
+      "function $tch0(input: any): boolean { return !!(Array.isArray(input)); }",
     ]);
     // A required property no value passes ends the check; later ones are
     // never reached, and get no helper.
@@ -373,10 +373,110 @@ describe("CheckWriter", function () {
       ).to.throw(UnsafeExpression);
     }
     expect(writer.declarations()).to.deep.equal([
-      'function $tch0(input: any): boolean { return typeof input === "string"; }',
+      'function $tch0(input: any): boolean { return !!(typeof input === "string"); }',
     ]);
     expect(writer.usesGeneratedChecks).to.equal(false);
     expect(writer.rootHelper(STRING)).to.equal("$tch1");
+  });
+
+  it("writes every internal check, with the closures' verdict", function () {
+    const strings = [
+      "1.2.3.4",
+      "256.1.1.1",
+      "::1",
+      "2001:db8::8a2e:370:7334",
+      "fe80::1::2",
+      "2026-01-31",
+      "2026-01-31T10:00:00Z",
+      "10:00:00Z",
+      "P1DT2H",
+      "a@b.co",
+      "\u00e9@b.co",
+      "example.com",
+      "-bad-.com",
+      "https://example.com/a?b=1",
+      "urn:isbn:0451450523",
+      "/a/b",
+      "0/a",
+      "{x}",
+      "QUJD",
+      "123e4567-e89b-12d3-a456-426614174000",
+      "[",
+      "",
+      "not a format",
+      1,
+    ];
+    const numbers = [
+      0,
+      -1,
+      1.5,
+      2 ** 31,
+      -(2 ** 31) - 1,
+      2 ** 32,
+      2 ** 63,
+      2 ** 64,
+      -(2 ** 63),
+      3.5e38,
+      NaN,
+      Infinity,
+      -0,
+      "1",
+    ];
+    const names = Object.keys(
+      INTERNAL_CHECKS,
+    ) as (keyof typeof INTERNAL_CHECKS)[];
+    expect(names).to.include.members(["isFormatIpv4", "isFormatIpv6"]);
+    for (const name of names) {
+      const numeric = name.startsWith("isType");
+      const tree: Node = {
+        kind: numeric ? "number" : "string",
+        tags: [{ kind: "internal", name, expected: name }],
+      };
+      const writer = new CheckWriter();
+      const generated = load(writer, writer.rootHelper(tree));
+      expect(writer.usesGeneratedChecks, name).to.equal(!numeric);
+      const closures = compileValidators(toRuntimeNode(tree));
+      for (const input of numeric ? numbers : strings) {
+        expect(generated(input), `${name} on ${inspect(input)}`).to.equal(
+          closures.is(input),
+        );
+      }
+    }
+  });
+
+  it("refuses an internal check it does not know", function () {
+    const tree = {
+      kind: "string",
+      tags: [{ kind: "internal", name: "isFormatNothing", expected: "" }],
+    } as unknown as Node;
+    expect(() => new CheckWriter().rootHelper(tree)).to.throw(
+      'Unknown internal check "isFormatNothing"',
+    );
+  });
+
+  it("returns true or false from a root, whatever an expression tag returns", function () {
+    const length = expression("$input.length");
+    for (const { tree, inputs } of [
+      { tree: { kind: "string", tags: [length] } as Node, inputs: ["abc", ""] },
+      {
+        tree: { kind: "array", element: ANY, tags: [length] } as Node,
+        inputs: [[1, 2, 3], []],
+      },
+      {
+        tree: {
+          kind: "union",
+          members: [{ kind: "string", tags: [length] }, NUMBER],
+        } as Node,
+        inputs: ["abc", "", 1],
+      },
+    ]) {
+      const writer = new CheckWriter();
+      const generated = load(writer, writer.rootHelper(tree));
+      const closures = compileValidators(toRuntimeNode(tree));
+      for (const input of inputs) {
+        expect(generated(input), inspect(input)).to.equal(closures.is(input));
+      }
+    }
   });
 
   it("gives the closures' verdict on sample inputs", function () {
@@ -562,6 +662,40 @@ describe("renameInput", function () {
         UnsafeExpression,
       );
     }
+  });
+
+  it("refuses $input as a property name, for checkFunction too", function () {
+    for (const source of [
+      "$input.$input === undefined",
+      "$input?.$input === undefined",
+      "Object.keys({ $input: $input }).length === 1",
+      "[{ a: 1, $input: 2 }].length === $input",
+      'Object.keys({ $input })[0] === "input"',
+      "[{ a: 1, $input }].length > 0",
+      "({ $input() { return 1; } }).$0 === $input",
+      "(({ $input = 1 }) => $input)({}) === 1",
+    ]) {
+      expect(() => renameInput(source, "$0"), source).to.throw(
+        UnsafeExpression,
+        "has $input as a property name",
+      );
+      expect(() => checkFunction(source), source).to.throw(
+        UnsafeExpression,
+        "has $input as a property name",
+      );
+    }
+  });
+
+  it("renames $input as a value inside object literals and ternaries", function () {
+    expect(
+      renameInput(
+        "({ a: $input, ...$input, b: [$input], c: $input ? 1 : $input }).a === $input",
+        "$0",
+      ),
+    ).to.equal("({ a: $0, ...$0, b: [$0], c: $0 ? 1 : $0 }).a === $0");
+    expect(
+      renameInput("$input.every((x) => { return x === $input[0]; })", "$1"),
+    ).to.equal("$1.every((x) => { return x === $1[0]; })");
   });
 
   it("allows those names as property names", function () {
