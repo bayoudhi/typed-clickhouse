@@ -26,6 +26,7 @@ import {
   type Type,
   type TypeReference,
 } from "typescript/sync";
+import { propertiesInColumnOrder } from "./columnOrder";
 import { documentationComment } from "./docComment";
 import { enumConvert, isEnum } from "./enumConvert";
 import {
@@ -1002,7 +1003,7 @@ export const toColumns = (
     throwIndexTypeError(t, checker);
   }
 
-  return checker.getPropertiesOfType(t).map((prop) => {
+  return propertiesInColumnOrder(t, checker).map((prop) => {
     let declarations = prop.declarations;
     const node =
       declarations && declarations.length > 0 ?

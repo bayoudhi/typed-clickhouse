@@ -8,6 +8,7 @@ import {
   type Checker,
   type Program,
 } from "typescript/sync";
+import { rememberProgram } from "./columns/columnOrder";
 import { GeneratorError, type SourceLocation } from "./errors";
 
 /** A user's project, opened with the generator's own TypeScript 7. */
@@ -55,6 +56,7 @@ export function openProject(projectRoot: string): GeneratorProject {
       );
     }
     const checker = program.getProject().checker;
+    rememberProgram(checker, program);
     return {
       root,
       program,
