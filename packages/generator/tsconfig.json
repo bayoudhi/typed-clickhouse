@@ -17,5 +17,7 @@
       "@typed-clickhouse/lib/*": ["../lib/src/*"]
     }
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests"],
+  // A fixture project is compiled under its own tsconfig, as a user's is
+  "exclude": ["tests/fixtures"]
 }

@@ -321,18 +321,36 @@ export function checkExpressions(node: ValidationNode<ExpressionSource>): void {
 /**
  * `source`, an expression over `$input`, as the function the generated file
  * writes: `(input: any) => (<source with $input renamed input>)`, or
- * `() => (<source>)` when it does not read `$input`.
+ * `() => (<source>)` when it does not read `$input`. The rename is
+ * {@link renameInput}'s, with its refusals.
+ */
+export function checkFunction(source: string): string {
+  const body = renameInput(source, "input");
+  // renameInput refused every `$input` that is not the checked value
+  return source.includes("$input") ?
+      `(input: any) => (${body})`
+    : `() => (${body})`;
+}
+
+/** A generated check's own local: `$0`, `$1`… */
+const LOCAL = /^\$\d+$/;
+
+/**
+ * `source`, an expression over `$input`, with `$input` renamed `name`, for
+ * the generated file to write out as code where `name` holds the checked
+ * value.
  *
  * The rename is made on tokens. It fails with an {@link UnsafeExpression}
  * when `$input` appears anywhere but as the identifier (inside a string, a
  * regular expression, a comment or a longer name), when the source reads a
- * variable named `input` (the parameter would capture it), when the source
+ * variable named `input`, `name` or like a generated check's local (`$0`,
+ * `$1`…), which the code it is written into would capture, when the source
  * has a comment or a token the scanner does not know, or when it is not a
  * single expression: a bracket closed that it did not open, or left open, or
- * a `;` outside every bracket would end the function it is written into early,
+ * a `;` outside every bracket would end the code it is written into early,
  * or run code after it.
  */
-export function checkFunction(source: string): string {
+export function renameInput(source: string, name: string): string {
   const scanner = createScanner(false, undefined, source);
   const inputs: number[] = [];
   // The brackets open where the scanner is: `(`, `[`, `{`, and a template's
@@ -389,18 +407,23 @@ export function checkFunction(source: string): string {
       throw new UnsafeExpression(source, "is not a complete expression");
     }
     if (token === SyntaxKind.Identifier) {
-      const name = scanner.getTokenValue();
-      if (name === "$input") {
+      const identifier = scanner.getTokenValue();
+      if (identifier === "$input") {
         if (scanner.getTokenText() !== "$input") {
           throw new UnsafeExpression(source, "spells $input with escapes");
         }
         inputs.push(scanner.getTokenStart());
       } else if (
-        name === "input" &&
+        (identifier === "input" ||
+          identifier === name ||
+          LOCAL.test(identifier)) &&
         previous !== SyntaxKind.DotToken &&
         previous !== SyntaxKind.QuestionDotToken
       ) {
-        throw new UnsafeExpression(source, "reads a variable named input");
+        throw new UnsafeExpression(
+          source,
+          `reads a variable named ${identifier}`,
+        );
       }
     }
     previous = token;
@@ -421,11 +444,11 @@ export function checkFunction(source: string): string {
     }
   }
 
-  let body = source;
+  let renamed = source;
   for (const at of [...inputs].reverse()) {
-    body = body.slice(0, at) + body.slice(at + 1);
+    renamed = renamed.slice(0, at) + name + renamed.slice(at + "$input".length);
   }
-  return inputs.length === 0 ? `() => (${body})` : `(input: any) => (${body})`;
+  return renamed;
 }
 
 /**
@@ -532,7 +555,7 @@ const propertyKey = (key: string): string =>
  * `text` as a double-quoted string literal. JSON's escaping, plus the two line
  * separators, which only ES2019 allows unescaped in a string.
  */
-function stringLiteral(text: string): string {
+export function stringLiteral(text: string): string {
   return JSON.stringify(text)
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029");

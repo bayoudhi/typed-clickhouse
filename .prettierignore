@@ -8,3 +8,5 @@ docker-compose.yml.hbs
 packages/lib/src/dataModels/tags.ts
 packages/lib/src/utilities/isTuple.ts
 packages/lib/src/consumption-apis/iValidation.ts
+# What the 0.4.0 generator wrote, byte for byte: the generated file's size baseline
+packages/generator/tests/fixtures/size-project/tch.generated.0.4.0.ts
