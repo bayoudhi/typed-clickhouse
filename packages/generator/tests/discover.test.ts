@@ -1,7 +1,11 @@
 import { expect } from "chai";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { findResources, type DiscoveredResource } from "../src/discover";
+import {
+  findResources,
+  isLibraryFile,
+  type DiscoveredResource,
+} from "../src/discover";
 import { GeneratorError } from "../src/errors";
 import { generateModels } from "../src/generate";
 import { LIB_ENTRY, tsconfig, withTempDir } from "./helpers/fixtures";
@@ -229,6 +233,26 @@ export const ghost = new OlapTable<{ id: string }>("ghost");
 });
 
 describe("the library's own files", function () {
+  describe("isLibraryFile", function () {
+    it("recognizes the published package", function () {
+      expect(
+        isLibraryFile("/x/node_modules/@typed-clickhouse/core/dist/index.d.ts"),
+      ).to.equal(true);
+    });
+
+    it("recognizes the workspace's source and build", function () {
+      expect(isLibraryFile("/x/packages/lib/src/index.ts")).to.equal(true);
+      expect(isLibraryFile("/x/packages/lib/dist/index.d.ts")).to.equal(true);
+    });
+
+    it("does not match the retired @514labs path, or a project's own file", function () {
+      expect(
+        isLibraryFile("/x/node_modules/@514labs/moose-lib/dist/index.d.ts"),
+      ).to.equal(false);
+      expect(isLibraryFile("/x/app/models.ts")).to.equal(false);
+    });
+  });
+
   // The library compiled from source holds `new OlapTable<T>(...)` calls of
   // its own, whose names are not literals. They are not the project's
   // resources: reporting them fails every run, or fills the generated file

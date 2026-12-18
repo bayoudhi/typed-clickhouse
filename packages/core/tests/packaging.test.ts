@@ -41,7 +41,7 @@ describe("packaging", () => {
   });
 
   it("ships the tch-prefixed bins", () => {
-    assert.deepEqual(Object.keys(pkg.bin).sort(), ["tch-runner", "tch-tspc"]);
+    assert.deepEqual(Object.keys(pkg.bin).sort(), ["tch-runner"]);
   });
 
   it("has no @bayoudhi dependency of any kind", () => {
@@ -104,7 +104,9 @@ describe("build config", () => {
   });
 
   it("inlines the workspace library", () => {
-    assert.ok(cfg.includes('noExternal: ["@typed-clickhouse/lib"]'));
+    // The library entry and tch-runner each inline it, alongside one more
+    // package that must be bundled or dropped.
+    assert.ok(cfg.includes('noExternal: ["@typed-clickhouse/lib",'));
   });
 
   it("no longer stubs native modules", () => {
@@ -113,31 +115,5 @@ describe("build config", () => {
 
   it("injects the version for tch-runner print-version", () => {
     assert.ok(cfg.includes("__TCH_VERSION__"));
-  });
-});
-
-describe("built compiler plugin path resolution", () => {
-  // packages/lib/src/compiler-config.ts resolves the compiler
-  // plugin's tsconfig path via `require.resolve("@typed-clickhouse/
-  // core/dist/compilerPlugin.js")`, falling back to the bare specifier
-  // if resolution throws. the library's OWN test suite
-  // (tests/sourcePatches.test.ts) only ever exercises the catch branch: that
-  // package has no dependency on @typed-clickhouse/core, so require.resolve
-  // always throws there, and asserting "not a hardcoded ./node_modules/
-  // path" passes identically whether resolution succeeds or always fails.
-  //
-  // This package (@typed-clickhouse/core) IS the thing being resolved, and
-  // this test file lives inside its own package tree, so Node's
-  // self-reference resolution (package.json "name" + "exports") can actually
-  // succeed here — exercising the success path the other test cannot reach,
-  // and proving the built dist/compilerPlugin.js is what gets resolved
-  // rather than silently falling back to the unresolvable bare specifier.
-  it("resolves to a real file in dist/, not the bare-specifier fallback", () => {
-    const bareSpecifier = "@typed-clickhouse/core/dist/compilerPlugin.js";
-    const resolved = require.resolve(bareSpecifier);
-
-    assert.notEqual(resolved, bareSpecifier);
-    assert.ok(existsSync(resolved), `expected ${resolved} to exist`);
-    assert.equal(resolved, join(root, "dist", "compilerPlugin.js"));
   });
 });

@@ -1,8 +1,6 @@
 // source https://github.com/blakeembrey/sql-template-tag/blob/main/src/index.ts
-import { Column } from "./dataModels/dataModelTypes";
+import type { AggregationFunction, Column } from "./dataModels/dataModelTypes";
 import { OlapTable, View } from "./dmv2";
-
-import { AggregationFunction } from "./dataModels/typeConvert";
 
 /**
  * Quote a ClickHouse identifier with backticks if not already quoted.

@@ -70,54 +70,6 @@ const libraryConfig: Options = {
   ],
 };
 
-const compilerPluginConfig: Options = {
-  ...shared,
-  entry: ["src/compilerPlugin.ts"],
-  dts: false,
-  sourcemap: false,
-  noExternal: ["@typed-clickhouse/lib"],
-  external: [
-    "typescript",
-    "ts-patch",
-    "typia",
-    "typia/lib/programmers/*",
-    "typia/lib/factories/*",
-    "typia/lib/transformers/*",
-    "typia/lib/schemas/*",
-    "typia/lib/tags",
-    "@clickhouse/client",
-    "@clickhouse/client-web",
-    "csv-parse",
-    "jose",
-    "toml",
-    "fs",
-    "path",
-    "process",
-    "node:fs",
-    "node:stream",
-  ],
-};
-
-const tchTspcConfig: Options = {
-  ...shared,
-  entry: ["src/tch-tspc.ts"],
-  dts: false,
-  sourcemap: false,
-  noExternal: ["@typed-clickhouse/lib"],
-  external: [
-    "ts-patch",
-    "typescript",
-    "child_process",
-    "fs",
-    "path",
-    "process",
-  ],
-  // No `banner` here: src/tch-tspc.ts already starts with its own
-  // `#!/usr/bin/env node` line, which tsup/esbuild preserves automatically.
-  // Adding a banner too duplicated it (two shebang lines), which Node
-  // rejects as a syntax error on the second line.
-};
-
 const tchRunnerConfig: Options = {
   ...shared,
   entry: ["src/tch-runner.ts"],
@@ -134,7 +86,6 @@ const tchRunnerConfig: Options = {
     "toml",
     "ts-node",
     "tsconfig-paths",
-    "ts-patch",
     "typescript",
     "async_hooks",
     "buffer",
@@ -150,13 +101,10 @@ const tchRunnerConfig: Options = {
     "stream",
     "util",
   ],
-  // No `banner` here either — see the comment in tchTspcConfig above;
-  // src/tch-runner.ts also carries its own shebang line already.
+  // No `banner` here: src/tch-runner.ts already starts with its own
+  // `#!/usr/bin/env node` line, which tsup/esbuild preserves automatically.
+  // Adding a banner too would duplicate it (two shebang lines), which Node
+  // rejects as a syntax error on the second line.
 };
 
-export default defineConfig([
-  libraryConfig,
-  compilerPluginConfig,
-  tchTspcConfig,
-  tchRunnerConfig,
-]);
+export default defineConfig([libraryConfig, tchRunnerConfig]);

@@ -1240,7 +1240,7 @@ export const dumpInternalRegistry = async () => {
 
 const loadIndex = async () => {
   // Always use pre-compiled JavaScript - no ts-node fallback.
-  // Compilation is handled by tch-tspc before this runs.
+  // Compilation is handled by `typed-clickhouse build` before this runs.
 
   // Check if compiled artifacts exist
   if (!hasCompiledArtifacts()) {
@@ -1248,7 +1248,7 @@ const loadIndex = async () => {
     const sourceDir = getSourceDir();
     throw new Error(
       `Compiled artifacts not found at ${outDir}/${sourceDir}/index.js. ` +
-        `Run 'npx tch-tspc' to compile your TypeScript first.`,
+        `Run 'typed-clickhouse build' to compile your TypeScript first.`,
     );
   }
 

@@ -176,7 +176,8 @@ function isScanned(file: string): boolean {
   );
 }
 
-const isLibraryFile = (file: string): boolean => {
+/** Is this file typed-clickhouse's own: the package, or the repo's source or build? */
+export const isLibraryFile = (file: string): boolean => {
   const posix = file.split(path.sep).join("/");
   return LIBRARY_PATHS.some((library) => posix.includes(library));
 };

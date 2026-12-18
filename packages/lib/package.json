@@ -38,8 +38,6 @@
       "import": "./dist/compiler-config.mjs",
       "require": "./dist/compiler-config.js"
     },
-    "./dist/compilerPlugin": "./dist/compilerPlugin.js",
-    "./dist/tch-tspc": "./dist/tch-tspc.js",
     "./dist/tch-runner": "./dist/tch-runner.js",
     "./package.json": "./package.json"
   },
@@ -47,8 +45,7 @@
     "dist"
   ],
   "bin": {
-    "tch-runner": "./dist/tch-runner.js",
-    "tch-tspc": "./dist/tch-tspc.js"
+    "tch-runner": "./dist/tch-runner.js"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -79,14 +76,10 @@
   },
   "peerDependencies": {
     "@modelcontextprotocol/sdk": "^1.0.0",
-    "ts-patch": "^3.3.0",
     "tsconfig-paths": "^4.2.0",
     "typia": "^9.6.1"
   },
   "peerDependenciesMeta": {
-    "ts-patch": {
-      "optional": false
-    },
     "tsconfig-paths": {
       "optional": false
     },
