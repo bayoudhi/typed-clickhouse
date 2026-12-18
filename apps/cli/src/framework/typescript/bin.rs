@@ -74,6 +74,22 @@ pub fn installed_core_version(project_dir: &Path) -> Result<String, String> {
         })
 }
 
+/// Fails unless the `@typed-clickhouse/core` that `project_dir` resolves is `cli_version`. A
+/// development CLI is not checked at all, as `tch-runner` does not check it: the generator finds
+/// core through the project's tsconfig `paths`, with no copy in `node_modules`. The error is the
+/// message to show the user.
+///
+/// Every command that writes `tch.generated.ts` runs this first, since the file is only valid for
+/// the core of the CLI's version. The version is read from the installed package rather than asked
+/// of `tch-runner`, which would cost a Node start on every build.
+pub fn check_core_version(project_dir: &Path, cli_version: &str) -> Result<(), String> {
+    if is_dev_cli(cli_version) {
+        return Ok(());
+    }
+    installed_core_version(project_dir)
+        .and_then(|installed| library_version_matches(cli_version, &installed))
+}
+
 /// Runs `tch-runner print-version` and compares the installed library version
 /// against the CLI version. Skips the check for dev builds.
 fn check_library_version(project_path: &Path) -> Result<(), String> {
