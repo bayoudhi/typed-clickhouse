@@ -27,8 +27,12 @@ to `tch.generated.ts`, a file you commit. Each `OlapTable` and
 `MaterializedView` takes its entry from that file as its last argument. The
 project compiles with plain `tsc`.
 
-Nothing about your ClickHouse tables changes, so `typed-clickhouse plan` stays
-empty.
+Your tables do not need to change, and for most projects `typed-clickhouse
+plan` stays empty. The exception is a row type built with `Pick`, `Omit` or
+another mapped type, whose columns can come out in another order than in 0.3;
+with two `Key` columns or more, that changes the primary key, and `plan` drops
+and recreates the table. Read [Column order](#column-order), and review the
+first plan in every environment before you migrate (step 9).
 
 ### 1. Upgrade the packages to 0.4
 
@@ -217,21 +221,80 @@ file themselves before they compile, and so does `build`, in the copy of the
 project it packages rather than in your tree. Plain `tsc` and your application
 do not, so this is the step that stops a stale file from shipping.
 
-### 9. Stop using `WebApp`
+### 9. Review the first plan before you migrate
+
+Before the first `migrate` on 0.4, run `plan` against every environment, and
+read it:
+
+```bash
+npx typed-clickhouse plan --clickhouse-url "$URL"
+```
+
+It should be empty, or list only changes you made. If it drops and recreates a
+table, or modifies a Nested or named-tuple column, that you did not change, the
+cause is [column order](#column-order). Either declare that row type as an
+interface with its columns in the live table's order, or set `orderByFields` or
+`primaryKeyExpression` in the table's config, and plan again until the plan is
+what you expect.
+
+Do not let a deploy or CI job run `migrate` unattended for the first 0.4
+release.
+
+#### Column order
+
+0.4 reads types with TypeScript 7, where 0.3 read them with TypeScript 5.9. The
+two list the properties of some types in another order:
+
+- `Pick` and `Omit` columns follow the order of the source type's declaration.
+  0.3 used the order in which the key literal types happened to be created,
+  which depends on the rest of the program: with `interface Base { id; region;
+  tenant; x }`, `Omit<Base, "x">` gave `tenant, region, id` if another type had
+  declared those names in that order first.
+- `Record` over literal keys, and any other mapped type over a list of literal
+  keys (`{ [K in "a" | "b"]: ... }`), keeps the compiler's order, which is now
+  TypeScript 7's.
+- A homomorphic mapped type (`Partial`, `Required`, `Readonly`, `{ [K in keyof
+  S]: ... }`) follows `S`'s order, as in 0.3. So do the members an interface
+  inherits from one, and each part of an intersection (`Partial<S> & { more:
+  string }`).
+
+The schema diff matches plain columns by name, so for most tables a new order
+produces no DDL. Three things depend on the order:
+
+- The primary key built from `Key` columns, which lists them in column order.
+  With two `Key` columns or more, a new order is a new primary key, and `plan`
+  drops and recreates the table.
+- The table's `ORDER BY` when its config gives neither `orderByFields` nor
+  `orderByExpression`: it falls back to that primary key.
+- The fields of a Nested column (an object-typed property) and of a named
+  tuple, which are compared by position. A new order shows as a `MODIFY
+  COLUMN`.
+
+`generate models` warns on stderr, once per table or view, when its `Key`
+columns or the fields of one of those columns take their order from `Pick`,
+`Omit` or another mapped type over a list of keys:
+
+```
+app/tables.ts:12: warning: models["events"]: the order of its Key columns (its primary key) comes from Pick, Omit or another mapped type over a list of keys, and may differ from typed-clickhouse 0.3's: the first plan on 0.4 can drop and recreate the table. Before the first migrate, see https://github.com/bayoudhi/typed-clickhouse/blob/main/MIGRATION.md#column-order
+```
+
+The warning changes neither the exit code nor the file, and it shows on every
+run while the row type stays as it is: once the plan is what you expect, it
+has nothing more to tell you. `plan` and `migrate` do not print it. A table
+created after the upgrade simply gets the new order.
+
+### 10. Stop using `WebApp`
 
 `WebApp` is removed, with `getWebApp` and `getWebApps`. Serve HTTP with your
 own framework.
 
 ### Also changed in 0.4
 
-- **Column order.** The columns of `Pick` and `Omit` follow the order of the
-  source type's declaration. 0.3, on TypeScript 5.9, used the order the key
-  literal types happened to be created in. A homomorphic mapped type
-  (`Partial`, `Required`, `{ [K in keyof S]: ... }`) follows `S`'s property
-  order, as before. Any other mapped type, such as `Record` over literal keys,
-  keeps the compiler's order. Existing tables are unaffected: the schema diff
-  matches columns by name, so a reorder produces no DDL. Only a table created
-  after the upgrade gets the new order.
+- **Column order.** A row type built with `Pick`, `Omit` or another mapped type
+  over a list of keys can list its columns in another order than in 0.3. That
+  changes nothing for plain columns, but it can change a primary key made of
+  `Key` columns (and the `ORDER BY` that falls back to it), or the fields of a
+  Nested or named-tuple column: see [Column order](#column-order).
 - **Not supported yet.** Generation fails, with a message that names the
   property, on recursive types (inside a JSON column too), on index signatures
   and `Record` keys that are not `string` (number or template-literal keys),
