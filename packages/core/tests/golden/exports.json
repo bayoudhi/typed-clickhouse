@@ -49,6 +49,7 @@
   "eq",
   "filter",
   "filtersFromTable",
+  "generatedChecks",
   "getClickhouseClient",
   "getFileName",
   "getHandlerUtils",

@@ -119,38 +119,53 @@ const isFormatUrl = (str: unknown): boolean => FORMAT_URL.test(str as string);
 
 const isFormatUuid = (str: unknown): boolean => FORMAT_UUID.test(str as string);
 
-const FLOAT_MINIMUM = -1.175494351e38;
-const FLOAT_MAXIMUM = 3.4028235e38;
+/**
+ * The range of each numeric check, and whether the value must be a whole
+ * number. The checks below read it, and so does the generator: it writes a
+ * generated row check as a plain comparison, and takes the range from here so
+ * the two cannot drift apart. The 64-bit bounds are doubles, on purpose (see
+ * the header): `2 ** 64 - 1` is `2 ** 64` once stored.
+ */
+export const NUMERIC_TYPE_BOUNDS: Readonly<
+  Record<
+    | "isTypeFloat"
+    | "isTypeInt32"
+    | "isTypeInt64"
+    | "isTypeUint32"
+    | "isTypeUint64",
+    { readonly min: number; readonly max: number; readonly integer: boolean }
+  >
+> = {
+  isTypeFloat: { min: -1.175494351e38, max: 3.4028235e38, integer: false },
+  isTypeInt32: {
+    min: -Math.pow(2, 31),
+    max: Math.pow(2, 31) - 1,
+    integer: true,
+  },
+  isTypeInt64: {
+    min: -Math.pow(2, 63),
+    max: Math.pow(2, 63) - 1,
+    integer: true,
+  },
+  isTypeUint32: { min: 0, max: Math.pow(2, 32) - 1, integer: true },
+  isTypeUint64: { min: 0, max: Math.pow(2, 64) - 1, integer: true },
+};
+
 const isTypeFloat = (value: unknown): boolean =>
-  FLOAT_MINIMUM <= (value as number) && (value as number) <= FLOAT_MAXIMUM;
+  NUMERIC_TYPE_BOUNDS.isTypeFloat.min <= (value as number) &&
+  (value as number) <= NUMERIC_TYPE_BOUNDS.isTypeFloat.max;
 
-const INT32_MINIMUM = -Math.pow(2, 31);
-const INT32_MAXIMUM = Math.pow(2, 31) - 1;
-const isTypeInt32 = (value: unknown): boolean =>
-  Math.floor(value as number) === value &&
-  INT32_MINIMUM <= (value as number) &&
-  (value as number) <= INT32_MAXIMUM;
+const wholeNumberWithin =
+  ({ min, max }: { readonly min: number; readonly max: number }) =>
+  (value: unknown): boolean =>
+    Math.floor(value as number) === value &&
+    min <= (value as number) &&
+    (value as number) <= max;
 
-const INT64_MINIMUM = -Math.pow(2, 63);
-const INT64_MAXIMUM = Math.pow(2, 63) - 1;
-const isTypeInt64 = (value: unknown): boolean =>
-  Math.floor(value as number) === value &&
-  INT64_MINIMUM <= (value as number) &&
-  (value as number) <= INT64_MAXIMUM;
-
-const UINT32_MINIMUM = 0;
-const UINT32_MAXIMUM = Math.pow(2, 32) - 1;
-const isTypeUint32 = (value: unknown): boolean =>
-  Math.floor(value as number) === value &&
-  UINT32_MINIMUM <= (value as number) &&
-  (value as number) <= UINT32_MAXIMUM;
-
-const UINT64_MINIMUM = 0;
-const UINT64_MAXIMUM = Math.pow(2, 64) - 1;
-const isTypeUint64 = (value: unknown): boolean =>
-  Math.floor(value as number) === value &&
-  UINT64_MINIMUM <= (value as number) &&
-  (value as number) <= UINT64_MAXIMUM;
+const isTypeInt32 = wholeNumberWithin(NUMERIC_TYPE_BOUNDS.isTypeInt32);
+const isTypeInt64 = wholeNumberWithin(NUMERIC_TYPE_BOUNDS.isTypeInt64);
+const isTypeUint32 = wholeNumberWithin(NUMERIC_TYPE_BOUNDS.isTypeUint32);
+const isTypeUint64 = wholeNumberWithin(NUMERIC_TYPE_BOUNDS.isTypeUint64);
 
 /** Each check takes the already type-checked value (a string or a number). */
 export const INTERNAL_CHECKS: Readonly<
