@@ -786,7 +786,7 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
 
     super(name, resolvedConfig, generated);
     this.insertValidators = compileValidators<Insertable<T>>(
-      toInsertableNode(generated.validation, generated.columns),
+      toInsertableNode(generated.validation, this.columnArray),
     );
     this.name = name;
 

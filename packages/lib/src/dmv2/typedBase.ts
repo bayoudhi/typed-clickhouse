@@ -1,3 +1,4 @@
+import { expandColumns } from "../dataModels/compactColumns";
 import { Column } from "../dataModels/dataModelTypes";
 import { compileValidators } from "../validation/compile";
 import type { GeneratedTable } from "./generated";
@@ -52,7 +53,7 @@ export class TypedBase<T, C> {
    *   and the validation tree for its row type T.
    */
   constructor(name: string, config: C, generated: GeneratedTable<T>) {
-    this.columnArray = [...generated.columns];
+    this.columnArray = expandColumns(generated.columns);
     const columnsObj = {} as any;
     this.columnArray.forEach((column) => {
       columnsObj[column.name] = column;

@@ -1,4 +1,4 @@
-import type { Column } from "../dataModels/dataModelTypes";
+import type { CompactColumn } from "../dataModels/compactColumns";
 import type { ValidationNode } from "../validation/ir";
 
 /**
@@ -13,7 +13,7 @@ import type { ValidationNode } from "../validation/ir";
 export interface GeneratedTable<T> {
   readonly kind: "table";
   readonly key: string;
-  readonly columns: readonly Column[];
+  readonly columns: readonly CompactColumn[];
   readonly validation: ValidationNode;
   readonly __row?: (row: T) => T;
 }
@@ -22,7 +22,7 @@ export interface GeneratedTable<T> {
 export interface GeneratedView<T> {
   readonly kind: "view";
   readonly key: string;
-  readonly columns: readonly Column[];
+  readonly columns: readonly CompactColumn[];
   readonly __row?: (row: T) => T;
 }
 
