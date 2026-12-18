@@ -17,6 +17,17 @@ export class GeneratorError extends Error {
   }
 }
 
+/** Something the user should know about a resource, at the resource. */
+export interface GeneratorWarning {
+  readonly message: string;
+  readonly location: SourceLocation;
+}
+
+/** `warning` as printed: `<file>:<line>: warning: <message>`, one line. */
+export function formatWarning({ location, message }: GeneratorWarning): string {
+  return `${location.file}:${location.line}: warning: ${message}`;
+}
+
 /** The end of the messages for shapes a later version may support. */
 export const NOT_YET = "is not supported by typed-clickhouse generate yet";
 

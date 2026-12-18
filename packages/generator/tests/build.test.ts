@@ -173,6 +173,28 @@ describe("tch-build", function () {
       });
     });
 
+    it("prints a column order warning on stderr and builds as it would without it", function () {
+      this.timeout(180000);
+      const rows = `import { Key } from "@typed-clickhouse/core";
+export interface Base { id: Key<string>; amount: Key<number>; x: number }
+export type EventRow = Omit<Base, "x">;
+`;
+      withTempDir({ ...PROJECT, "app/rows.ts": rows }, (root) => {
+        linkLibrary(root);
+
+        const result = tchBuild(root);
+
+        expect(result.code, result.stdout + result.stderr).to.equal(0);
+        expect(result.stdout).to.match(READ_WITH_TS7);
+        expect(result.stderr).to.match(
+          /^app\/tables\.ts:\d+: warning: models\["events"\]: the order of its Key columns .*MIGRATION\.md#column-order\n$/,
+        );
+        expect(
+          fs.existsSync(path.join(root, ".tch/compiled/app/index.js")),
+        ).to.equal(true);
+      });
+    });
+
     it("takes the output directory from the argument, over the tsconfig's", function () {
       this.timeout(180000);
       withTempDir(

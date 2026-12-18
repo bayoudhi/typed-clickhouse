@@ -130,6 +130,7 @@ describe("generateModels", function () {
       expect(result).to.deep.equal({
         status: "written",
         path: generatedPath(root),
+        warnings: [],
       });
       const generated = readGenerated(root);
       expect(generated).to.include('  "events": {\n');
@@ -243,6 +244,7 @@ export const ${key} = new OlapTable<Row>("${key}", {}, models.${key});
       expect(result).to.deep.equal({
         status: "stale",
         path: generatedPath(root),
+        warnings: [],
       });
       expect(readGenerated(root)).to.equal(before);
       expect(
@@ -721,6 +723,119 @@ export interface EventRow {
   });
 });
 
+describe("column order warnings", function () {
+  const KEYED_BASE = `import { ClickHouseNamedTuple, Key } from "@typed-clickhouse/core";
+
+export interface Base {
+  tenant: Key<string>;
+  region: Key<string>;
+  id: Key<string>;
+  x: number;
+}
+
+export interface Meta {
+  a: string;
+  b: number;
+  c: string;
+}
+`;
+
+  /** A tables.ts declaring `events`, a table of `row`. */
+  const tablesOf = (
+    row: string,
+  ): string => `import { OlapTable } from "@typed-clickhouse/core";
+import { models } from "./tch.generated";
+import { ${row} } from "./rows";
+
+export const events = new OlapTable<${row}>("events", {}, models.events);
+`;
+
+  /** The warnings of a project whose rows.ts is `rows`, with `events`. */
+  function warningsOf(rows: string, row = "EventRow") {
+    return withTempDir(
+      { ...PROJECT, "app/rows.ts": rows, "app/tables.ts": tablesOf(row) },
+      (root) => generateModels({ projectRoot: root, check: false }).warnings,
+    );
+  }
+
+  const EVENTS_LINE = lineOf(tablesOf("EventRow"), "new ");
+
+  it("warns on a primary key ordered by Omit, at the resource", function () {
+    const warnings = warningsOf(
+      `${KEYED_BASE}export type EventRow = Omit<Base, "x">;\n`,
+    );
+    expect(warnings).to.have.length(1);
+    expect(warnings[0].location).to.deep.equal({
+      file: "app/tables.ts",
+      line: EVENTS_LINE,
+    });
+    expect(warnings[0].message).to.include('models["events"]');
+    expect(warnings[0].message).to.include("Key columns");
+    expect(warnings[0].message).to.include("MIGRATION.md");
+  });
+
+  it("warns on the fields of a Nested or named-tuple column ordered by Pick", function () {
+    const nested = warningsOf(`${KEYED_BASE}
+export interface EventRow {
+  id: Key<string>;
+  meta: Pick<Meta, "c" | "a">;
+}
+`);
+    expect(nested).to.have.length(1);
+    expect(nested[0].message).to.include("the fields of meta");
+    expect(nested[0].message).not.to.include("Key columns");
+
+    const tuple = warningsOf(`${KEYED_BASE}
+export interface EventRow {
+  id: Key<string>;
+  point: Pick<Meta, "c" | "a"> & ClickHouseNamedTuple;
+}
+`);
+    expect(tuple).to.have.length(1);
+    expect(tuple[0].message).to.include("the fields of point");
+  });
+
+  it("names the primary key and every column it warns on in one line", function () {
+    const warnings = warningsOf(`${KEYED_BASE}
+export interface Row {
+  first: Pick<Meta, "a" | "b">;
+  second: Omit<Meta, "b">[];
+}
+export type EventRow = Omit<Base, "x"> & Row;
+`);
+    expect(warnings).to.have.length(1);
+    expect(warnings[0].message).to.include(
+      "its Key columns (its primary key), the fields of first and the fields of second[]",
+    );
+  });
+
+  it("says nothing on a plain interface, however many Key columns it has", function () {
+    expect(
+      warningsOf(`${KEYED_BASE}
+export interface EventRow {
+  tenant: Key<string>;
+  region: Key<string>;
+  id: Key<string>;
+  meta: Meta;
+}
+`),
+    ).to.deep.equal([]);
+  });
+
+  it("says nothing on a Pick with one Key column, nor on a mapped type over keyof", function () {
+    // One key column: its order is the primary key's whatever it is.
+    expect(
+      warningsOf(
+        `${KEYED_BASE}export type EventRow = Pick<Base, "x" | "id">;\n`,
+      ),
+    ).to.deep.equal([]);
+    // Readonly<Base> lists Base's columns in Base's order, as 0.3 did.
+    expect(
+      warningsOf(`${KEYED_BASE}export type EventRow = Readonly<Base>;\n`),
+    ).to.deep.equal([]);
+  });
+});
+
 describe("tch-generate", function () {
   /** `main`'s exit code and what it printed. */
   function run(args: readonly string[], cwd: string) {
@@ -817,6 +932,34 @@ export const events = new OlapTable<EventRow>("events", {}, models.events);
         const { code: writeCode } = run([], root);
         expect(writeCode).to.equal(2);
         expect(fs.existsSync(generatedPath(root))).to.equal(false);
+      },
+    );
+  });
+
+  it("prints a column order warning on stderr and exits as it would without it", function () {
+    const rows = `import { Key } from "@typed-clickhouse/core";
+export interface Base { a: Key<string>; b: Key<string>; x: number }
+export type EventRow = Omit<Base, "x">;
+`;
+    withTempDir(
+      { ...PROJECT, "app/rows.ts": rows, "app/tables.ts": EVENTS_ONLY },
+      (root) => {
+        const warning =
+          `app/tables.ts:${lineOf(EVENTS_ONLY, "new ")}: warning: models["events"]: ` +
+          "the order of its Key columns (its primary key) comes from Pick, Omit " +
+          "or another mapped type over a list of keys, and may differ from " +
+          "typed-clickhouse 0.3's: the first plan on 0.4 can drop and recreate " +
+          "the table. Before the first migrate, see " +
+          "https://github.com/bayoudhi/typed-clickhouse/blob/main/MIGRATION.md#column-order\n";
+
+        const written = run([], root);
+        expect(written.code).to.equal(0);
+        expect(written.stdout).to.equal("Wrote app/tch.generated.ts\n");
+        expect(written.stderr).to.equal(warning);
+
+        const checked = run(["--check"], root);
+        expect(checked.code).to.equal(0);
+        expect(checked.stderr).to.equal(warning);
       },
     );
   });

@@ -26,7 +26,7 @@ import {
   type Type,
   type TypeReference,
 } from "typescript/sync";
-import { propertiesInColumnOrder } from "./columnOrder";
+import { columnOrder } from "./columnOrder";
 import { ColumnWalk } from "./columnWalk";
 import { documentationComment } from "./docComment";
 import { enumConvert, isEnum } from "./enumConvert";
@@ -257,7 +257,7 @@ const getJsonMappedType = (
   let typedPaths: Array<[string, DataType]> = [];
   try {
     const columnsOfBase = () =>
-      readColumns(base, checker, walk, { allowIndexSignatures: false });
+      readColumns(base, checker, walk, { allowIndexSignatures: false }, false);
     // A bare `ClickHouseJson` column is its own base, and already marked.
     const cols =
       base.id === t.id ? columnsOfBase() : walk.inside(base, columnsOfBase);
@@ -748,9 +748,13 @@ const handleNested = (
   fieldName: string,
   jwt: boolean,
 ): Nested => {
-  const columns = readColumns(t, checker, walk, {
-    allowIndexSignatures: false,
-  });
+  const columns = readColumns(
+    t,
+    checker,
+    walk,
+    { allowIndexSignatures: false },
+    true,
+  );
   columns.forEach(checkColumnHasNoDefault);
   return {
     name: getNestedName(t, fieldName),
@@ -765,9 +769,13 @@ const handleNamedTuple = (
   walk: ColumnWalk,
 ): NamedTupleType => {
   return {
-    fields: readColumns(t, checker, walk, {
-      allowIndexSignatures: false,
-    }).flatMap((c) => {
+    fields: readColumns(
+      t,
+      checker,
+      walk,
+      { allowIndexSignatures: false },
+      true,
+    ).flatMap((c) => {
       if (c.name === "_clickhouse_mapped_type") return [];
 
       checkColumnHasNoDefault(c);
@@ -1038,21 +1046,47 @@ export const toColumns = (
   t: Type,
   checker: Checker,
   options: ToColumnsOptions,
-): Column[] => {
+): Column[] => readRowColumns(t, checker, options).columns;
+
+/** A row type's columns, and which of them may be ordered unlike 0.3's. */
+export interface RowColumns {
+  readonly columns: Column[];
+  /**
+   * Where the order of columns comes from a mapped type over a union of keys
+   * (Pick, Omit, Record; see `ColumnOrder`): `""` for the row's own columns,
+   * else the path of a Nested or named-tuple column (`items`, `items[]`),
+   * for its fields. ClickHouse keys and compares these by position.
+   */
+  readonly keyUnionOrders: readonly string[];
+}
+
+/** {@link toColumns}, with where their order may differ from 0.3's. */
+export const readRowColumns = (
+  t: Type,
+  checker: Checker,
+  options: ToColumnsOptions,
+): RowColumns => {
   const walk = ColumnWalk.start(checker);
-  return walk.inside(t, () => readColumns(t, checker, walk, options));
+  const columns = walk.inside(t, () =>
+    readColumns(t, checker, walk, options, true),
+  );
+  return { columns, keyUnionOrders: walk.keyUnionOrders };
 };
 
 /**
  * `t`'s columns. `t` is already marked in `walk` by the caller, which is the
  * one that knows whether `t` is a root (a row type, a JSON column's
- * interface) or a type {@link tsTypeToDataType} has marked.
+ * interface) or a type {@link tsTypeToDataType} has marked. With
+ * `notesOrder` (the row, a Nested or a named-tuple column: the ones whose
+ * order ClickHouse depends on), a column order taken from a mapped type over
+ * a union of keys is recorded in `walk`.
  */
 const readColumns = (
   t: Type,
   checker: Checker,
   walk: ColumnWalk,
   options: ToColumnsOptions,
+  notesOrder: boolean,
 ): Column[] => {
   // Only check for index signatures if not explicitly allowed
   if (
@@ -1062,7 +1096,10 @@ const readColumns = (
     throwIndexTypeError(t, checker);
   }
 
-  return propertiesInColumnOrder(t, checker).map((prop) => {
+  const order = columnOrder(t, checker);
+  if (notesOrder && order.fromKeyUnion) walk.noteKeyUnionOrder();
+
+  return order.properties.map((prop) => {
     let declarations = prop.declarations;
     const node =
       declarations && declarations.length > 0 ?

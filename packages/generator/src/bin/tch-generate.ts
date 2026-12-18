@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import * as path from "node:path";
-import { GeneratorError } from "../errors";
+import { formatWarning, GeneratorError } from "../errors";
 import { generateModels } from "../generate";
 
 /** Where `main` prints. */
@@ -19,7 +19,8 @@ Writes <source dir>/tch.generated.ts for the project in the current directory.
  * `tch-generate [--check]`, run in the project directory `cwd`. Returns the
  * exit code: 0 when the file was written or is up to date, 1 when `--check`
  * finds it out of date, 2 on any error (a {@link GeneratorError} prints as
- * `<file>:<line>: <message>`).
+ * `<file>:<line>: <message>`). Warnings print on stderr as
+ * `<file>:<line>: warning: <message>`, and change neither.
  */
 export function main(
   args: readonly string[],
@@ -41,6 +42,9 @@ export function main(
 
   try {
     const result = generateModels({ projectRoot: cwd, check });
+    for (const warning of result.warnings) {
+      output.stderr(`${formatWarning(warning)}\n`);
+    }
     const shown = path.relative(cwd, result.path).split(path.sep).join("/");
     switch (result.status) {
       case "written":

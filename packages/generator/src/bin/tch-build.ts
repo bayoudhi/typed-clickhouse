@@ -4,7 +4,7 @@ import {
   CompileFailedError,
   UnsupportedTypeScriptError,
 } from "../build/build";
-import { GeneratorError } from "../errors";
+import { formatWarning, GeneratorError } from "../errors";
 // Type only: importing tch-generate for its code would run its own entry point
 // when this file is the program.
 import type { Output } from "./tch-generate";
@@ -23,6 +23,8 @@ with the TypeScript that ships with typed-clickhouse when it has none.
  * code: 0 when the project compiled, 1 when TypeScript reported errors (it has
  * printed them), 2 on anything else (a {@link GeneratorError} prints as
  * `<file>:<line>: <message>`; so does a project TypeScript older than 6.0).
+ * The generator's warnings print on stderr as
+ * `<file>:<line>: warning: <message>`, and change neither.
  */
 export function main(
   args: readonly string[],
@@ -47,6 +49,7 @@ export function main(
       projectRoot: cwd,
       outDir,
       log: (line) => output.stdout(`${line}\n`),
+      warn: (warning) => output.stderr(`${formatWarning(warning)}\n`),
     });
     return 0;
   } catch (e) {

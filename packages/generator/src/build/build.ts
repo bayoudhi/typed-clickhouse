@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { detectModuleSystem } from "@typed-clickhouse/lib/compiler-config";
 import { rewriteImportExtensions } from "@typed-clickhouse/lib/rewrite-import-extensions";
+import type { GeneratorWarning } from "../errors";
 import { generateModels } from "../generate";
 import {
   DEFAULT_OUT_DIR,
@@ -48,6 +49,7 @@ interface Compiler {
  * `outDir`, else the `outDir` of the project's tsconfig.json, else
  * `.tch/compiled`, and `.tch/.compile-config.json` records where.
  *
+ * Hands the generator's warnings to `warn` once the models are generated.
  * Prints one line through `log` once the models are generated and the compiler
  * is chosen, before compiling: `Read model types with TypeScript <version>`,
  * the version of the TypeScript the generator reads types with, which is not
@@ -68,10 +70,13 @@ export function buildProject(options: {
   outDir: string | undefined;
   /** Prints one line on stdout. */
   log: (line: string) => void;
+  /** Prints one of the generator's warnings on stderr. */
+  warn: (warning: GeneratorWarning) => void;
 }): void {
   const root = path.resolve(options.projectRoot);
 
-  generateModels({ projectRoot: root, check: false });
+  const { warnings } = generateModels({ projectRoot: root, check: false });
+  warnings.forEach(options.warn);
 
   const compiler = resolveCompiler(root);
   // The generator reads the model types with its own TypeScript, whichever one

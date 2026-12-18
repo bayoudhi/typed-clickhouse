@@ -5,7 +5,7 @@ export type { DiscoveredResource } from "./discover";
 export { emitGeneratedFile } from "./emit";
 export type { GeneratedEntry } from "./emit";
 export { GeneratorError } from "./errors";
-export type { SourceLocation } from "./errors";
+export type { GeneratorWarning, SourceLocation } from "./errors";
 export { generateModels } from "./generate";
 export type { GenerateResult } from "./generate";
 export { openProject } from "./project";

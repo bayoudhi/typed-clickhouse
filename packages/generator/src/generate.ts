@@ -16,7 +16,7 @@ import {
   type SourceFile,
 } from "typescript/ast";
 import type { Checker, Diagnostic } from "typescript/sync";
-import { toColumns } from "./columns/typeConvert";
+import { readRowColumns } from "./columns/typeConvert";
 import {
   IndexType,
   NullType,
@@ -34,7 +34,11 @@ import {
   UnsafeExpression,
   type GeneratedEntry,
 } from "./emit";
-import { GeneratorError, type SourceLocation } from "./errors";
+import {
+  GeneratorError,
+  type GeneratorWarning,
+  type SourceLocation,
+} from "./errors";
 import { openProject, type GeneratorProject } from "./project";
 import { toValidationNode } from "./validation/toValidationNode";
 
@@ -47,7 +51,16 @@ export type GenerateResult = {
   readonly status: "written" | "unchanged" | "stale";
   /** The generated file's absolute path. */
   readonly path: string;
+  /**
+   * What the user should know and nothing stops: whatever the status, and
+   * the file is the same with or without them.
+   */
+  readonly warnings: readonly GeneratorWarning[];
 };
+
+/** Where the docs explain a column order that may differ from 0.3's. */
+const COLUMN_ORDER_DOCS =
+  "https://github.com/bayoudhi/typed-clickhouse/blob/main/MIGRATION.md#column-order";
 
 /**
  * The diagnostics for a name or module the compiler could not find. In a
@@ -97,6 +110,11 @@ const MISSING_DECLARATION_CODES: ReadonlySet<number> = new Set([
  * - when a row type has no columns or validation tree, at the resource;
  * - when two resources share a key but generate different columns or
  *   validation.
+ *
+ * Warns, without failing, on a resource whose primary key (two `Key` columns
+ * or more), or a Nested or named-tuple column, takes its column order from a
+ * mapped type over a union of keys: typed-clickhouse 0.3 may have ordered it
+ * otherwise, and ClickHouse compares those by position.
  */
 export function generateModels(options: {
   projectRoot: string;
@@ -106,10 +124,13 @@ export function generateModels(options: {
   const generated = generatedFilePath(root);
   const project = openProject(root);
   let content: string;
+  let warnings: readonly GeneratorWarning[];
   try {
     const resources = findResources(project);
     failOnMissingDeclarations(project, resources, generated);
-    content = emitGeneratedFile(buildEntries(project, resources), {
+    const built = buildEntries(project, resources);
+    warnings = built.warnings;
+    content = emitGeneratedFile(built.entries, {
       generatedFilePath: generated,
       esm: detectModuleSystem(root) === "esm",
     });
@@ -119,11 +140,13 @@ export function generateModels(options: {
 
   const existing =
     fs.existsSync(generated) ? fs.readFileSync(generated, "utf8") : undefined;
-  if (existing === content) return { status: "unchanged", path: generated };
-  if (options.check) return { status: "stale", path: generated };
+  if (existing === content) {
+    return { status: "unchanged", path: generated, warnings };
+  }
+  if (options.check) return { status: "stale", path: generated, warnings };
   fs.mkdirSync(path.dirname(generated), { recursive: true });
   fs.writeFileSync(generated, content, "utf8");
-  return { status: "written", path: generated };
+  return { status: "written", path: generated, warnings };
 }
 
 function failOnMissingDeclarations(
@@ -262,11 +285,12 @@ function diagnosticLocation(
  * validation tree; they then share one entry, typed with the first of their
  * importable row types by file (relative to the project root), then name.
  * Different columns or validation for one key fail, naming both resources.
+ * Each key gets at most one {@link columnOrderWarning}, at its first resource.
  */
 function buildEntries(
   project: GeneratorProject,
   resources: readonly DiscoveredResource[],
-): GeneratedEntry[] {
+): { entries: GeneratedEntry[]; warnings: GeneratorWarning[] } {
   const built = new Map<
     string,
     {
@@ -274,6 +298,8 @@ function buildEntries(
       validation: ValidationNode<ExpressionSource> | undefined;
     }
   >();
+  const keyUnionOrders = new Map<string, readonly string[]>();
+  const warnings: GeneratorWarning[] = [];
   const byKey = new Map<
     string,
     {
@@ -288,12 +314,16 @@ function buildEntries(
     const cacheKey = `${resource.kind}:${resource.rowType.id}`;
     let metadata = built.get(cacheKey);
     if (metadata === undefined) {
+      // OlapTable's and MaterializedView's rows are both fixed ClickHouse
+      // schemas, so neither allows an index signature (as the plugin did).
+      const read = located(at, checker, () =>
+        readRowColumns(resource.rowType, checker, {
+          allowIndexSignatures: false,
+        }),
+      );
+      keyUnionOrders.set(cacheKey, read.keyUnionOrders);
       metadata = {
-        // OlapTable's and MaterializedView's rows are both fixed ClickHouse
-        // schemas, so neither allows an index signature (as the plugin did).
-        columns: located(at, checker, () =>
-          toColumns(resource.rowType, checker, { allowIndexSignatures: false }),
-        ),
+        columns: read.columns,
         validation:
           resource.kind === "table" ?
             located(at, checker, () => {
@@ -312,6 +342,12 @@ function buildEntries(
     const earlier = byKey.get(entry.key);
     if (earlier === undefined) {
       byKey.set(entry.key, { entry, location: at, rowTypeImports });
+      const message = columnOrderWarning(
+        entry.key,
+        metadata.columns,
+        keyUnionOrders.get(cacheKey) ?? [],
+      );
+      if (message !== undefined) warnings.push({ message, location: at });
     } else if (isDeepStrictEqual(earlier.entry, entry)) {
       earlier.rowTypeImports.push(...rowTypeImports);
     } else {
@@ -321,10 +357,46 @@ function buildEntries(
       );
     }
   }
-  return [...byKey.values()].map(({ entry, rowTypeImports }) => ({
+  const entries = [...byKey.values()].map(({ entry, rowTypeImports }) => ({
     ...entry,
     rowTypeImport: firstRowTypeImport(rowTypeImports, project.root),
   }));
+  return { entries, warnings };
+}
+
+/**
+ * The warning for `models[key]` when its column order may differ from
+ * typed-clickhouse 0.3's where ClickHouse depends on it, else `undefined`.
+ *
+ * `keyUnionOrders` are the paths whose order comes from a mapped type over a
+ * union of keys (see `readRowColumns`): `""` for the row's own columns, which
+ * matter when two `Key` columns or more make the primary key (and the ORDER
+ * BY when none is given), and the paths of Nested and named-tuple columns,
+ * whose fields ClickHouse compares by position.
+ */
+function columnOrderWarning(
+  key: string,
+  columns: readonly Column[],
+  keyUnionOrders: readonly string[],
+): string | undefined {
+  const primaryKey =
+    keyUnionOrders.includes("") &&
+    columns.filter((c) => c.primary_key).length >= 2;
+  const fields = keyUnionOrders
+    .filter((p) => p !== "")
+    .map((p) => `the fields of ${p}`);
+  const subjects = [
+    ...(primaryKey ? ["its Key columns (its primary key)"] : []),
+    ...fields,
+  ];
+  if (subjects.length === 0) return undefined;
+  const subject =
+    subjects.length === 1 ?
+      subjects[0]
+    : `${subjects.slice(0, -1).join(", ")} and ${subjects[subjects.length - 1]}`;
+  const consequence =
+    primaryKey ? "drop and recreate the table" : "modify those columns";
+  return `models[${JSON.stringify(key)}]: the order of ${subject} comes from Pick, Omit or another mapped type over a list of keys, and may differ from typed-clickhouse 0.3's: the first plan on 0.4 can ${consequence}. Before the first migrate, see ${COLUMN_ORDER_DOCS}`;
 }
 
 type RowTypeImport = NonNullable<GeneratedEntry["rowTypeImport"]>;

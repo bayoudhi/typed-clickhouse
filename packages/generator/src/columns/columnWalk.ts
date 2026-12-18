@@ -14,28 +14,50 @@ import { RecursiveType } from "./unsupportedType";
  * side is not met "again": it leaves the set when its columns are done.
  *
  * `path` is where the reader is, for messages: `items[].name`.
+ *
+ * `keyUnionOrders`, also shared, collects the paths whose columns take their
+ * order from a mapped type over a union of keys (see `ColumnOrder`).
  */
 export class ColumnWalk {
   private constructor(
     private readonly checker: Checker,
     readonly path: string,
     private readonly enclosing: Set<number>,
+    private readonly orders: string[],
   ) {}
 
   /** The start of a read of one row type. */
   static start(checker: Checker): ColumnWalk {
-    return new ColumnWalk(checker, "", new Set());
+    return new ColumnWalk(checker, "", new Set(), []);
   }
 
   /** The walk one property further: `items`, then `items.name`. */
   property(name: string): ColumnWalk {
     const path = this.path === "" ? name : `${this.path}.${name}`;
-    return new ColumnWalk(this.checker, path, this.enclosing);
+    return new ColumnWalk(this.checker, path, this.enclosing, this.orders);
   }
 
   /** The walk into the elements of an array (`[]`) or the values of a map. */
   index(key: string): ColumnWalk {
-    return new ColumnWalk(this.checker, `${this.path}[${key}]`, this.enclosing);
+    return new ColumnWalk(
+      this.checker,
+      `${this.path}[${key}]`,
+      this.enclosing,
+      this.orders,
+    );
+  }
+
+  /**
+   * Records that the columns read here take their order from a mapped type
+   * over a union of keys.
+   */
+  noteKeyUnionOrder(): void {
+    this.orders.push(this.path);
+  }
+
+  /** The paths {@link noteKeyUnionOrder} recorded so far, `""` the row's own. */
+  get keyUnionOrders(): readonly string[] {
+    return [...this.orders];
   }
 
   /**
