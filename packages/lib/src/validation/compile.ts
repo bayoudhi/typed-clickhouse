@@ -414,8 +414,9 @@ const ROOT = "$input";
  * The tree is read once, here; the returned functions never look at it again.
  *
  * - `is` is the plain yes/no check.
- * - `validate` returns `{ success: true, data }`, or `{ success: false, errors }`
- *   with one entry per failing value, in the order typia listed them.
+ * - `validate` returns `{ success: true, data }`, or `{ success: false, errors,
+ *   data }` with one entry per failing value, in the order typia listed them,
+ *   and the input as `data`, as typia 9.7.2's `IValidation.IFailure` has it.
  * - `assert` returns the input, or throws a `TypeGuardError` for the first
  *   failure.
  */
@@ -441,7 +442,7 @@ export function compileValidators<T>(
     validate: (input: unknown) =>
       root.is(input) ?
         { success: true, data: input as T }
-      : { success: false, errors: collect(input) },
+      : { success: false, errors: collect(input), data: input as T },
     assert: (input: unknown): T => {
       if (root.is(input)) return input as T;
       throw new TypeGuardError(collect(input)[0]);

@@ -101,7 +101,16 @@ describe("compileValidators", () => {
       expect(validate({ a: 1 })).to.deep.equal({
         success: false,
         errors: [{ path: "$input.a", expected: "string", value: 1 }],
+        data: { a: 1 },
       });
+    });
+
+    it("returns the input on failure too, as typia's IValidation.IFailure does", () => {
+      const { validate } = compileValidators<unknown>(rowNode);
+      const input = { ...validRow, count: "1" };
+      const result = validate(input);
+      expect(result.success).to.equal(false);
+      expect(result.data).to.equal(input);
     });
 
     it("returns the input on success", () => {
