@@ -338,6 +338,7 @@ const BASE_IMPORTS: &[&str] = &[
     "ClickHousePrecision",
     "ClickHouseByteSize",
     "ClickHouseNamedTuple",
+    "FixedString",
     "ClickHouseEngines",
     "ClickHouseDefault",
     "WithDefault",
@@ -379,11 +380,18 @@ const GEO_IMPORTS: &[&str] = &[
 /// The module specifier a file written to `file` imports `models` by: `tch.generated`
 /// in `source_dir`, relative to the directory `file` is in.
 ///
-/// `file` and `source_dir` are relative to `project_root` unless absolute. The specifier has
-/// no extension, as every relative import `typed-clickhouse` writes: `typed-clickhouse build`
-/// compiles with `bundler` resolution, which resolves `./tch.generated`, and adds the `.js`
-/// to the relative imports of compiled ESM output itself.
-pub fn generated_models_import_path(project_root: &Path, source_dir: &str, file: &Path) -> String {
+/// `file` and `source_dir` are relative to `project_root` unless absolute. `esm` says the
+/// project is ESM (`"type": "module"`), as `compiler-config`'s `detectModuleSystem` reads it.
+/// A CommonJS project gets the bare module name: `typed-clickhouse build` compiles with
+/// `bundler` resolution, which takes `./tch.generated`. An ESM project type-checks with
+/// `nodenext` too, which wants the extension the compiled file has, `.js`, as the type
+/// imports in `tch.generated.ts` itself.
+pub fn generated_models_import_path(
+    project_root: &Path,
+    source_dir: &str,
+    file: &Path,
+    esm: bool,
+) -> String {
     let generated = lexically_normalized(
         &project_root
             .join(source_dir)
@@ -401,12 +409,15 @@ pub fn generated_models_import_path(project_root: &Path, source_dir: &str, file:
             .map(|c| c.as_os_str().to_string_lossy().into_owned()),
     );
 
-    let relative = parts.join("/");
+    let mut specifier = parts.join("/");
+    if esm {
+        specifier.push_str(".js");
+    }
     // A name like `.rows` is a directory, not a relative prefix: only `../` is left as is.
-    if relative.starts_with("../") {
-        relative
+    if specifier.starts_with("../") {
+        specifier
     } else {
-        format!("./{relative}")
+        format!("./{specifier}")
     }
 }
 
@@ -1421,24 +1432,86 @@ mod tests {
 
         for (source_dir, file, expected) in cases {
             assert_eq!(
-                generated_models_import_path(root, source_dir, std::path::Path::new(file)),
+                generated_models_import_path(root, source_dir, std::path::Path::new(file), false),
                 expected,
                 "source dir {source_dir:?}, file {file:?}"
             );
         }
     }
 
-    /// `generate.rs` writes no extension on a relative import: `typed-clickhouse build`
-    /// compiles with `bundler` resolution, which takes `./tch.generated`, and adds
-    /// `.js` to the relative imports of compiled ESM output itself. So the path
-    /// ends in the bare module name for every file, ESM project or not.
+    /// A CommonJS project (no `"type": "module"`) imports `tch.generated` by its bare module name:
+    /// `typed-clickhouse build` compiles with `bundler` resolution, which takes it.
     #[test]
-    fn models_import_path_has_no_extension() {
+    fn models_import_path_has_no_extension_in_a_cjs_project() {
         let root = std::path::Path::new("/work/project");
         for file in ["app/externalModels.ts", "app/a/b/external.ts", "x.ts"] {
-            let path = generated_models_import_path(root, "app", std::path::Path::new(file));
+            let path = generated_models_import_path(root, "app", std::path::Path::new(file), false);
             assert!(path.ends_with("/tch.generated"), "{file}: {path}");
         }
+    }
+
+    /// An ESM project (`"type": "module"`) type-checks the pulled file with `nodenext` too, which
+    /// wants the extension the compiled file will have: `.js`.
+    #[test]
+    fn models_import_path_ends_in_js_in_an_esm_project() {
+        let root = std::path::Path::new("/work/project");
+        let cases = [
+            // (file written, import path)
+            ("app/externalModels.ts", "./tch.generated.js"),
+            ("app/db/externalModels.ts", "../tch.generated.js"),
+            ("app/db/deep/external.ts", "../../tch.generated.js"),
+            ("external.ts", "./app/tch.generated.js"),
+        ];
+
+        for (file, expected) in cases {
+            assert_eq!(
+                generated_models_import_path(root, "app", std::path::Path::new(file), true),
+                expected,
+                "file {file:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fixed_string_column_imports_fixed_string() {
+        let tables = vec![
+            test_table(
+                "hashes",
+                None,
+                LifeCycle::FullyManaged,
+                vec![test_column("md5", ColumnType::FixedString { length: 16 })],
+            ),
+            // Used only inside an array: the import does not depend on where it is used.
+            test_table(
+                "blocks",
+                None,
+                LifeCycle::FullyManaged,
+                vec![test_column(
+                    "ids",
+                    ColumnType::Array {
+                        element_type: Box::new(ColumnType::FixedString { length: 8 }),
+                        element_nullable: false,
+                    },
+                )],
+            ),
+        ];
+
+        let result = tables_to_typescript(&tables, None, MODELS_IMPORT);
+
+        assert!(
+            result.contains("md5: string & FixedString<16>;"),
+            "Got: {result}"
+        );
+        let core_import = result
+            .lines()
+            .find(|line| line.starts_with("import { OlapTable,"))
+            .expect("the base import line");
+        assert!(
+            core_import
+                .split([' ', ','])
+                .any(|name| name == "FixedString"),
+            "FixedString must be imported from core. Got: {core_import}"
+        );
     }
 
     #[test]

@@ -8,7 +8,7 @@ use crate::framework::typescript::generate::{generated_models_import_path, table
 use crate::infrastructure::olap::clickhouse::remote::ClickHouseRemote;
 use crate::infrastructure::olap::clickhouse::{create_readonly_client, ConfiguredDBClient};
 use crate::infrastructure::olap::OlapOperations;
-use crate::project::Project;
+use crate::project::{LanguageProjectConfig, Project};
 use crate::utilities::constants::TYPESCRIPT_EXTERNAL_FILE;
 use clickhouse::Client;
 use std::borrow::Cow;
@@ -92,6 +92,7 @@ fn write_external_models_file(
     file_path: Option<&str>,
     project_root: &Path,
     source_dir: &str,
+    esm: bool,
 ) -> Result<(), RoutineFailure> {
     let file = match (language, file_path) {
         (_, Some(path)) => Cow::Borrowed(path),
@@ -103,7 +104,7 @@ fn write_external_models_file(
         SupportedLanguages::Typescript => {
             // The file imports `models` from `<source dir>/tch.generated.ts`, from wherever it is written.
             let models_import_path =
-                generated_models_import_path(project_root, source_dir, Path::new(&*file));
+                generated_models_import_path(project_root, source_dir, Path::new(&*file), esm);
             let table_definitions = tables_to_typescript(
                 tables,
                 Some(LifeCycle::ExternallyManaged),
@@ -238,6 +239,9 @@ async fn db_pull_with_client(
         file_path,
         &project.project_location,
         &project.source_dir,
+        match &project.language_project_config {
+            LanguageProjectConfig::Typescript(package_json) => package_json.is_esm(),
+        },
     )?;
 
     show_message!(
@@ -279,6 +283,7 @@ mod tests {
             file.to_str(),
             project.path(),
             "app",
+            false,
         )
         .unwrap();
 
@@ -288,5 +293,29 @@ mod tests {
             "the file is one directory below tch.generated.ts. Got: {written}"
         );
         assert!(!written.contains("typia"));
+    }
+
+    #[test]
+    fn external_models_file_of_an_esm_project_imports_models_with_js() {
+        let project = tempfile::tempdir().unwrap();
+        let nested = project.path().join("app/db");
+        std::fs::create_dir_all(&nested).unwrap();
+        let file = nested.join("external.ts");
+
+        write_external_models_file(
+            SupportedLanguages::Typescript,
+            &[],
+            file.to_str(),
+            project.path(),
+            "app",
+            true,
+        )
+        .unwrap();
+
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            written.contains("import { models } from \"../tch.generated.js\";"),
+            "Got: {written}"
+        );
     }
 }

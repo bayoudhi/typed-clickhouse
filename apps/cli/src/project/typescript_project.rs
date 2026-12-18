@@ -56,6 +56,15 @@ impl TypescriptProject {
             .try_deserialize()
     }
 
+    /// Whether the project is an ES module project: its package.json says `"type": "module"`.
+    /// The rule `detectModuleSystem` in `packages/lib/src/compiler-config.ts` uses.
+    pub fn is_esm(&self) -> bool {
+        self.additional_fields
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            == Some("module")
+    }
+
     pub fn main_file(&self) -> &str {
         TYPESCRIPT_MAIN_FILE
     }
@@ -98,5 +107,25 @@ mod tests {
         assert!(project
             .dev_dependencies
             .contains_key("@typed-clickhouse/cli"));
+    }
+
+    fn load_package_json(contents: &str) -> TypescriptProject {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(PACKAGE_JSON), contents).unwrap();
+        TypescriptProject::load(dir.path()).unwrap()
+    }
+
+    #[test]
+    fn a_project_is_esm_only_when_package_json_type_is_module() {
+        let package = |extra: &str| {
+            format!(
+                r#"{{ "name": "p", "version": "0.0.1", "scripts": {{}}, "dependencies": {{}},
+                    "devDependencies": {{}}{extra} }}"#
+            )
+        };
+
+        assert!(load_package_json(&package(r#", "type": "module""#)).is_esm());
+        assert!(!load_package_json(&package(r#", "type": "commonjs""#)).is_esm());
+        assert!(!load_package_json(&package("")).is_esm());
     }
 }
