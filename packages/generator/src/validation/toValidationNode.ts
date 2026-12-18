@@ -212,7 +212,7 @@ class Walk {
    */
   private intersection(type: IntersectionType, path: string): Node {
     const members = type.getTypes();
-    const isTagMember = members.map(isTag);
+    const isTagMember = members.map((member) => isTag(member, this.checker));
     const tags = members.filter((_, i) => isTagMember[i]);
     let bases = members.filter((_, i) => !isTagMember[i]);
     const plain = bases.map((member) => this.isPlainObject(member));
@@ -484,7 +484,7 @@ class Walk {
         .getTypes()
         .filter(
           (member) =>
-            !isTag(member) &&
+            !isTag(member, this.checker) &&
             !(this.isPlainObject(member) && this.isMarker(member)),
         );
       if (bases.length === 1) {

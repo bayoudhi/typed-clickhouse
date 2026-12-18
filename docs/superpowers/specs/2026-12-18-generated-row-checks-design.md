@@ -259,6 +259,104 @@ TypeScript 7's native process over the sync API.
 This is secondary and does not gate the release. Ship a fix only if it cuts the
 check's time by at least 20%. Either way, write down what was found.
 
+### Generator speed: findings
+
+Measured on `packages/generator/tests/fixtures/size-project` (a 90-column row
+and a narrow one), with `tch-generate` built by `tsup`, Node 24.9 and
+TypeScript 7.1.2 on an Apple M2 Max. The reference project itself was not
+measured. The counter that tallied the requests was a temporary patch on the
+sync API's transport and is not committed.
+
+**What the generator asks.** 3,100 requests per run, 35 kinds of them. The
+nine below make up 94%:
+
+| Request kind                | Count | Time in the request |
+| --------------------------- | ----: | ------------------: |
+| `getPropertyOfType`         | 1,602 |             24.6 ms |
+| `getTypeOfSymbol`           |   384 |              6.4 ms |
+| `isTypeAssignableTo`        |   338 |              5.0 ms |
+| `getStringType`             |   148 |              2.4 ms |
+| `getStringLiteralType`      |   125 |              1.8 ms |
+| `resolveName`               |    92 |              2.2 ms |
+| `getTypeOfSymbolAtLocation` |    90 |              3.5 ms |
+| `getJsDocTags`              |    90 |              1.5 ms |
+| `getSourceFile`             |    38 |              6.0 ms |
+| the other 26 kinds          |   193 |             38.1 ms |
+
+The requests take 91.7 ms of the run. A property lookup is about 15 µs on the
+wire, and Node's own work around each request (encoding its parameters,
+decoding and registering the answer) comes on top of that. Three requests are
+fixed costs: `createSnapshot` (opening the program) 19 ms, `initialize` 5 ms
+and `getSemanticDiagnostics` 4 ms.
+
+No single kind dominates the time: `getPropertyOfType` is 52% of the requests
+and 27% of the request time. What dominates is repetition. 1,342 of its 1,602
+requests ask a type about a marker property it was already asked about
+(`_clickhouse_default`, `_clickhouse_ttl`, `typia.tag`, `_LowCardinality`, and a
+dozen more, each probed on every column's type, and most of them absent), and
+`getStringType` is asked 148 times and answers with one type. About three
+requests in four are repeats.
+
+**What was tried.** A memo of every pure request, keyed by method and payload,
+placed under the transport, gave an upper bound for any cache without changing
+the generator:
+
+| Kinds cached                                                      | `--check` median |
+| ----------------------------------------------------------------- | ---------------: |
+| none                                                              |           170 ms |
+| `getPropertyOfType` only                                          |           149 ms |
+| and `getTypeOfSymbol`, `isTypeAssignableTo` and the type getters |           135 ms |
+| every checker request                                             |           136 ms |
+
+So caching only the largest kind does not reach 20% (−12%); caching the
+repeated kinds together does (−20%), and a cache in the generator saves more
+than the memo under the transport, because it also skips encoding the request
+and decoding the answer.
+
+Not tried: the sync API's `api.batch`, which needs every converter rewritten as
+a generator, and `getPropertiesOfType` in place of per-name probes, which for
+`string` returns the 50 members of `String`, a far larger answer than one
+missing property.
+
+**Decision: shipped.** `cacheChecker` (`src/cachedChecker.ts`) wraps the
+project's checker and keeps the answers to `getPropertyOfType`,
+`getTypeOfSymbol` (one symbol), `isTypeAssignableTo`, `getStringType`,
+`getNumberType`, `getBooleanType`, `getStringLiteralType` and `resolveName`
+(without a location). The cache is made in `openProject`, so it lives and dies
+with one run. The converters read a property through
+`checker.getPropertyOfType(type, name)`, which sends the same request as
+`type.getProperty(name)`, so that it reaches the cache.
+
+| On the size fixture                       |     Before |      After |      Change |
+| ----------------------------------------- | ---------: | ---------: | ----------: |
+| requests per run                          |      3,100 |        820 |        −74% |
+| time in the requests                      |    91.7 ms |    55.0 ms |        −40% |
+| `tch-generate --check`, median            | 170–182 ms | 130–139 ms | −21 to −25% |
+| `generateModels` in process, first call   | 121–125 ms |   80–85 ms |        −33% |
+| `generateModels` in process, median of 25 |   97–99 ms |   60–63 ms |        −36% |
+
+The `--check` figures are medians over seven rounds (three of 15 runs, three of
+5, one of 25) in which the before and after builds took turns; every round
+was between −21% and −25%, the slowest at −20.9%. The in-process figures call
+`generateModels({ projectRoot, check: true })` and time it with
+`process.hrtime`. Every call opens the project, so it spawns TypeScript's process;
+the first call also runs before Node has warmed up.
+
+A `--check` run starts Node, loads TypeScript's JavaScript and spawns its
+process before it asks anything (about 50 ms here), and opening the program
+costs 19 ms, so on a small project those fixed costs cap the gain. A project
+with more columns has more repeated questions for the same fixed costs, so
+the gain there should be larger. That is an expectation, not a measurement.
+
+The output is byte-identical: the file written for the size fixture and the
+one written for core's fixture are the same as before, and the generator's
+tests (including the differential, parity and golden-format ones) pass
+unchanged.
+
+What stays: the 820 requests left ask different questions (a property of a
+type not seen before, the type of each column at its declaration, each
+column's doc comment tags, each source file once).
+
 ## Testing
 
 - **Parity:** the generated `is` and `insertIs` reproduce

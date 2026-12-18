@@ -81,15 +81,19 @@ const throwIndexTypeError = (t: Type, checker: Checker): never => {
 };
 
 /** Recursively search for a property on a type, traversing intersections */
-const getPropertyDeep = (t: Type, name: string): TsSymbol | undefined => {
-  const direct = t.getProperty(name);
+const getPropertyDeep = (
+  t: Type,
+  checker: Checker,
+  name: string,
+): TsSymbol | undefined => {
+  const direct = checker.getPropertyOfType(t, name);
   if (direct !== undefined) return direct;
   // TODO: investigate if this logic is needed.
   //  the properties in types in intersection should be reachable by t.getProperty
   // Intersection constituents may carry the marker symbols
   if (t.isIntersectionType()) {
     for (const sub of t.getTypes()) {
-      const found = getPropertyDeep(sub, name);
+      const found = getPropertyDeep(sub, checker, name);
       if (found) return found;
     }
   }
@@ -118,8 +122,8 @@ const handleAggregated = (
   fieldName: string,
   typeName: string,
 ): AggregationFunction | undefined => {
-  const functionSymbol = t.getProperty("_aggregationFunction");
-  const argsTypesSymbol = t.getProperty("_argTypes");
+  const functionSymbol = checker.getPropertyOfType(t, "_aggregationFunction");
+  const argsTypesSymbol = checker.getPropertyOfType(t, "_argTypes");
 
   if (functionSymbol === undefined || argsTypesSymbol === undefined) {
     return undefined;
@@ -160,7 +164,7 @@ const getTaggedType = (
 ): Type | null => {
   // Ensure we check the non-nullable part so the tag property is there
   const nonNull = t.getNonNullableType();
-  const ttlSymbol = nonNull.getProperty(propertyName);
+  const ttlSymbol = checker.getPropertyOfType(nonNull, propertyName);
   if (ttlSymbol === undefined) return null;
   return checker.getNonNullableType(checker.getTypeOfSymbol(ttlSymbol));
 };
@@ -171,7 +175,7 @@ const getJsonMappedType = (
   checker: Checker,
   walk: ColumnWalk,
 ): DataType | null => {
-  const mappingSymbol = getPropertyDeep(t, "_clickhouse_mapped_type");
+  const mappingSymbol = getPropertyDeep(t, checker, "_clickhouse_mapped_type");
   if (mappingSymbol === undefined) return null;
   const mappedType = checker.getNonNullableType(
     checker.getTypeOfSymbol(mappingSymbol),
@@ -186,13 +190,21 @@ const getJsonMappedType = (
   let skipPaths: string[] = [];
   let skipRegexes: string[] = [];
 
-  const settingsSymbol = getPropertyDeep(t, "_clickhouse_json_settings");
+  const settingsSymbol = getPropertyDeep(
+    t,
+    checker,
+    "_clickhouse_json_settings",
+  );
   if (settingsSymbol !== undefined) {
     const settingsType = checker.getNonNullableType(
       checker.getTypeOfSymbol(settingsSymbol),
     );
 
-    const maxPathsSymbol = getPropertyDeep(settingsType, "maxDynamicPaths");
+    const maxPathsSymbol = getPropertyDeep(
+      settingsType,
+      checker,
+      "maxDynamicPaths",
+    );
     if (maxPathsSymbol !== undefined) {
       const maxPathsType = checker.getNonNullableType(
         checker.getTypeOfSymbol(maxPathsSymbol),
@@ -202,7 +214,11 @@ const getJsonMappedType = (
       }
     }
 
-    const maxTypesSymbol = getPropertyDeep(settingsType, "maxDynamicTypes");
+    const maxTypesSymbol = getPropertyDeep(
+      settingsType,
+      checker,
+      "maxDynamicTypes",
+    );
     if (maxTypesSymbol !== undefined) {
       const maxTypesType = checker.getNonNullableType(
         checker.getTypeOfSymbol(maxTypesSymbol),
@@ -212,7 +228,7 @@ const getJsonMappedType = (
       }
     }
 
-    const skipPathsSymbol = getPropertyDeep(settingsType, "skipPaths");
+    const skipPathsSymbol = getPropertyDeep(settingsType, checker, "skipPaths");
     if (skipPathsSymbol !== undefined) {
       const skipPathsType = checker.getNonNullableType(
         checker.getTypeOfSymbol(skipPathsSymbol),
@@ -226,7 +242,11 @@ const getJsonMappedType = (
       }
     }
 
-    const skipRegexesSymbol = getPropertyDeep(settingsType, "skipRegexes");
+    const skipRegexesSymbol = getPropertyDeep(
+      settingsType,
+      checker,
+      "skipRegexes",
+    );
     if (skipRegexesSymbol !== undefined) {
       const skipRegexesType = checker.getNonNullableType(
         checker.getTypeOfSymbol(skipRegexesSymbol),
@@ -245,7 +265,7 @@ const getJsonMappedType = (
   let base: Type = t.getNonNullableType();
   if (base.isIntersectionType()) {
     const candidates = base.getTypes().filter((sub) => {
-      const m = getPropertyDeep(sub, "_clickhouse_mapped_type");
+      const m = getPropertyDeep(sub, checker, "_clickhouse_mapped_type");
       if (!m) return true;
       const mt = checker.getNonNullableType(checker.getTypeOfSymbol(m));
       return !(mt.isStringLiteralType() && mt.value === "JSON");
@@ -303,8 +323,11 @@ const handleSimpleAggregated = (
   fieldName: string,
   typeName: string,
 ): SimpleAggregationFunction | undefined => {
-  const functionSymbol = t.getProperty("_simpleAggregationFunction");
-  const argTypeSymbol = t.getProperty("_argType");
+  const functionSymbol = checker.getPropertyOfType(
+    t,
+    "_simpleAggregationFunction",
+  );
+  const argTypeSymbol = checker.getPropertyOfType(t, "_argType");
 
   if (functionSymbol === undefined || argTypeSymbol === undefined) {
     return undefined;
@@ -392,8 +415,12 @@ const handleTtl = (t: Type, checker: Checker): string | null => {
 
 const handleNumberType = (t: Type, checker: Checker): string => {
   // Detect Decimal(P, S) annotation on number via ClickHouseDecimal
-  const decimalPrecisionSymbol = getPropertyDeep(t, "_clickhouse_precision");
-  const decimalScaleSymbol = getPropertyDeep(t, "_clickhouse_scale");
+  const decimalPrecisionSymbol = getPropertyDeep(
+    t,
+    checker,
+    "_clickhouse_precision",
+  );
+  const decimalScaleSymbol = getPropertyDeep(t, checker, "_clickhouse_scale");
   if (
     decimalPrecisionSymbol !== undefined &&
     decimalScaleSymbol !== undefined
@@ -412,7 +439,7 @@ const handleNumberType = (t: Type, checker: Checker): string => {
     }
   }
 
-  const tagSymbol = t.getProperty("typia.tag");
+  const tagSymbol = checker.getPropertyOfType(t, "typia.tag");
   if (tagSymbol === undefined) {
     return "Float64";
   } else {
@@ -423,7 +450,7 @@ const handleNumberType = (t: Type, checker: Checker): string => {
       typiaProps.isIntersectionType() ? typiaProps.getTypes() : [typiaProps];
 
     for (const prop of props) {
-      const valueSymbol = prop.getProperty("value");
+      const valueSymbol = checker.getPropertyOfType(prop, "value");
       if (valueSymbol !== undefined) {
         const valueTypeLiteral = checker.getTypeOfSymbol(valueSymbol);
         const numberTypeMappings = {
@@ -472,6 +499,7 @@ const handleStringType = (
   // Check for FixedString(N) annotation
   const fixedStringSizeSymbol = getPropertyDeep(
     t,
+    checker,
     "_clickhouse_fixed_string_size",
   );
   if (fixedStringSizeSymbol !== undefined) {
@@ -483,7 +511,7 @@ const handleStringType = (
     }
   }
 
-  const tagSymbol = t.getProperty("typia.tag");
+  const tagSymbol = checker.getPropertyOfType(t, "typia.tag");
   if (tagSymbol === undefined) {
     if (t.isUnionType() && t.getTypes().every((v) => v.isStringLiteralType())) {
       annotations.push(["LowCardinality", true]);
@@ -498,7 +526,7 @@ const handleStringType = (
       typiaProps.isIntersectionType() ? typiaProps.getTypes() : [typiaProps];
 
     for (const prop of props) {
-      const valueSymbol = prop.getProperty("value");
+      const valueSymbol = checker.getPropertyOfType(prop, "value");
       if (valueSymbol !== undefined) {
         const valueTypeLiteral = checker.getTypeOfSymbol(valueSymbol);
         if (isStringLiteral(valueTypeLiteral, checker, "uuid")) {
@@ -506,7 +534,10 @@ const handleStringType = (
         } else if (isStringLiteral(valueTypeLiteral, checker, "date-time")) {
           let precision = 9;
 
-          const precisionSymbol = t.getProperty("_clickhouse_precision");
+          const precisionSymbol = checker.getPropertyOfType(
+            t,
+            "_clickhouse_precision",
+          );
           if (precisionSymbol !== undefined) {
             const precisionType = checker.getNonNullableType(
               checker.getTypeOfSymbol(precisionSymbol),
@@ -520,7 +551,10 @@ const handleStringType = (
           return `DateTime(${precision})`;
         } else if (isStringLiteral(valueTypeLiteral, checker, "date")) {
           let size = 4;
-          const sizeSymbol = t.getProperty("_clickhouse_byte_size");
+          const sizeSymbol = checker.getPropertyOfType(
+            t,
+            "_clickhouse_byte_size",
+          );
           if (sizeSymbol !== undefined) {
             const sizeType = checker.getNonNullableType(
               checker.getTypeOfSymbol(sizeSymbol),
@@ -545,7 +579,10 @@ const handleStringType = (
           let precision = 10;
           let scale = 0;
 
-          const precisionSymbol = t.getProperty("_clickhouse_precision");
+          const precisionSymbol = checker.getPropertyOfType(
+            t,
+            "_clickhouse_precision",
+          );
           if (precisionSymbol !== undefined) {
             const precisionType = checker.getNonNullableType(
               checker.getTypeOfSymbol(precisionSymbol),
@@ -555,7 +592,7 @@ const handleStringType = (
             }
           }
 
-          const scaleSymbol = t.getProperty("_clickhouse_scale");
+          const scaleSymbol = checker.getPropertyOfType(t, "_clickhouse_scale");
           if (scaleSymbol !== undefined) {
             const scaleType = checker.getNonNullableType(
               checker.getTypeOfSymbol(scaleSymbol),
@@ -653,7 +690,7 @@ const handleRecordType = (
  * see `ClickHouseNamedTuple` in lib's dataModels/types.ts
  */
 const isNamedTuple = (t: Type, checker: Checker) => {
-  const mappingSymbol = t.getProperty("_clickhouse_mapped_type");
+  const mappingSymbol = checker.getPropertyOfType(t, "_clickhouse_mapped_type");
   if (mappingSymbol === undefined) {
     return false;
   }
@@ -666,7 +703,7 @@ const isNamedTuple = (t: Type, checker: Checker) => {
 
 // Validate that the underlying TS type matches the mapped geometry shape
 const getGeometryMappedType = (t: Type, checker: Checker): string | null => {
-  const mappingSymbol = getPropertyDeep(t, "_clickhouse_mapped_type");
+  const mappingSymbol = getPropertyDeep(t, checker, "_clickhouse_mapped_type");
   if (mappingSymbol === undefined) return null;
   const mapped = checker.getNonNullableType(
     checker.getTypeOfSymbol(mappingSymbol),
@@ -897,8 +934,8 @@ const readDataType = (
       } else {
         // Add precision support for Date via ClickHousePrecision<P>
         const precisionSymbol =
-          getPropertyDeep(nonNull, "_clickhouse_precision") ||
-          getPropertyDeep(t, "_clickhouse_precision");
+          getPropertyDeep(nonNull, checker, "_clickhouse_precision") ||
+          getPropertyDeep(t, checker, "_clickhouse_precision");
         if (precisionSymbol !== undefined) {
           const precisionType = checker.getNonNullableType(
             checker.getTypeOfSymbol(precisionSymbol),
@@ -961,7 +998,7 @@ const readDataType = (
     annotations.push(["simpleAggregationFunction", simpleAggregationFunction]);
   }
 
-  const lowCardinalitySymbol = t.getProperty("_LowCardinality");
+  const lowCardinalitySymbol = checker.getPropertyOfType(t, "_LowCardinality");
   if (lowCardinalitySymbol !== undefined) {
     const lowCardinalityType = checker.getNonNullableType(
       checker.getTypeOfSymbol(lowCardinalitySymbol),
