@@ -199,6 +199,9 @@ describe("emitGeneratedFile", function () {
       table("d", { name: "D", file: at("app", "cjs.cts") }),
       table("e", { name: "E", file: at("app", "types.d.ts") }),
       table("f", { name: "F", file: at("app", "view.tsx") }),
+      // Directories whose names start with dots are still relative paths.
+      table("g", { name: "G", file: at("app", ".rows", "events.ts") }),
+      table("h", { name: "H", file: at("app", "..dots", "x.ts") }),
     ];
     const imports = (esm: boolean) =>
       emitGeneratedFile(entries, { generatedFilePath: GENERATED, esm })
@@ -210,6 +213,8 @@ describe("emitGeneratedFile", function () {
         );
     expect(imports(false)).to.deep.equal([
       'import type { B } from "../shared/rows";',
+      'import type { H } from "./..dots/x";',
+      'import type { G } from "./.rows/events";',
       'import type { D } from "./cjs.cjs";',
       'import type { C } from "./esm.mjs";',
       'import type { A } from "./models/rows";',
@@ -218,6 +223,8 @@ describe("emitGeneratedFile", function () {
     ]);
     expect(imports(true)).to.deep.equal([
       'import type { B } from "../shared/rows.js";',
+      'import type { H } from "./..dots/x.js";',
+      'import type { G } from "./.rows/events.js";',
       'import type { D } from "./cjs.cjs";',
       'import type { C } from "./esm.mjs";',
       'import type { A } from "./models/rows.js";',

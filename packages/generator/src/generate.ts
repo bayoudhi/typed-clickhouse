@@ -78,24 +78,25 @@ const MISSING_DECLARATION_CODES: ReadonlySet<number> = new Set([
   7016, // Could not find a declaration file for module '{0}'. '{1}' implicitly has an 'any' type.
 ]);
 
-/** The codes of an import whose module cannot be found. */
-const MISSING_MODULE_CODES: ReadonlySet<number> = new Set([2307, 2792]);
-
 /**
  * Generates `<source dir>/tch.generated.ts` for the project whose
  * tsconfig.json is in `projectRoot`, and writes it unless it is already up to
  * date. With `check`, it never writes: a file that differs, or is missing, is
  * `stale`.
  *
- * Fails with a {@link GeneratorError} carrying the file and line:
- * - when a resource's key is not a literal, or it passes another key's entry
- *   (see {@link findResources});
+ * Fails with a {@link GeneratorError} carrying the file and line, and
+ * writes nothing:
+ * - when an import of `@typed-clickhouse/core` does not resolve, a resource's
+ *   key is not a literal, or a resource passes another key's entry (see
+ *   {@link findResources});
  * - when a file declaring a resource or a row type names something the
- *   compiler cannot find, except the import of the generated file itself,
- *   which does not exist on the first run (other type errors are ignored:
- *   the first run has them, since the models already pass `models.x`);
+ *   compiler cannot find, except on its import of the generated file, which
+ *   is missing on the first run and may be damaged on a later one (other type
+ *   errors are ignored: the first run has them, since the models already pass
+ *   `models.x`);
  * - when a row type has no columns or validation tree, at the resource;
- * - when two resources share a key but would generate different entries.
+ * - when two resources share a key but generate different columns or
+ *   validation.
  */
 export function generateModels(options: {
   projectRoot: string;
@@ -146,10 +147,7 @@ function failOnMissingDeclarations(
       (d) =>
         d.fileName !== undefined &&
         MISSING_DECLARATION_CODES.has(d.code) &&
-        !(
-          MISSING_MODULE_CODES.has(d.code) &&
-          importsGeneratedFile(project, d, generated)
-        ),
+        !importsGeneratedFile(project, d, generated),
     )
     .map((d) => ({ diagnostic: d, at: diagnosticLocation(project, d) }))
     .sort(
@@ -195,7 +193,7 @@ function importsGeneratedFile(
   if (specifier === undefined) return false;
   const withoutExtension = specifier.replace(/\.[cm]?[jt]s$/, "");
   const generatedWithoutExtension = generated.slice(0, -".ts".length);
-  if (withoutExtension.startsWith(".")) {
+  if (isRelativeSpecifier(withoutExtension)) {
     return (
       path.resolve(path.dirname(sourceFile.fileName), withoutExtension) ===
       generatedWithoutExtension
@@ -207,6 +205,13 @@ function importsGeneratedFile(
     GENERATED_FILE_NAME.slice(0, -".ts".length)
   );
 }
+
+/** Whether a module specifier is a path relative to its file. */
+const isRelativeSpecifier = (specifier: string): boolean =>
+  specifier === "." ||
+  specifier === ".." ||
+  specifier.startsWith("./") ||
+  specifier.startsWith("../");
 
 /** The module specifier of the import or export at `position`, if any. */
 function moduleSpecifierAt(
@@ -253,10 +258,10 @@ function diagnosticLocation(
 
 /**
  * One entry per key: each resource's columns and, for a table, its
- * validation tree. Resources sharing a key must generate the same entry, row
- * type included (the same type, or the same import of it); they then share
- * the first one's. Two row types with the same shape still differ: the entry
- * can be typed with only one of them.
+ * validation tree. Resources sharing a key must generate the same columns and
+ * validation tree; they then share one entry, typed with the first of their
+ * importable row types by file (relative to the project root), then name.
+ * Different columns or validation for one key fail, naming both resources.
  */
 function buildEntries(
   project: GeneratorProject,
@@ -271,7 +276,11 @@ function buildEntries(
   >();
   const byKey = new Map<
     string,
-    { entry: GeneratedEntry; location: SourceLocation; rowTypeId: number }
+    {
+      entry: Omit<GeneratedEntry, "rowTypeImport">;
+      location: SourceLocation;
+      rowTypeImports: RowTypeImport[];
+    }
   >();
   for (const resource of resources) {
     const { checker } = project;
@@ -296,41 +305,49 @@ function buildEntries(
       };
       built.set(cacheKey, metadata);
     }
-    const entry: GeneratedEntry = {
-      kind: resource.kind,
-      key: resource.key,
-      ...metadata,
-      rowTypeImport: resource.rowTypeImport,
-    };
+    const entry = { kind: resource.kind, key: resource.key, ...metadata };
+    const rowTypeImports =
+      resource.rowTypeImport === undefined ? [] : [resource.rowTypeImport];
 
     const earlier = byKey.get(entry.key);
     if (earlier === undefined) {
-      byKey.set(entry.key, {
-        entry,
-        location: at,
-        rowTypeId: resource.rowType.id,
-      });
-    } else if (
-      !isDeepStrictEqual(
-        { ...earlier.entry, rowTypeImport: undefined },
-        { ...entry, rowTypeImport: undefined },
-      ) ||
-      (earlier.rowTypeId !== resource.rowType.id &&
-        !isDeepStrictEqual(earlier.entry.rowTypeImport, entry.rowTypeImport))
-    ) {
+      byKey.set(entry.key, { entry, location: at, rowTypeImports });
+    } else if (isDeepStrictEqual(earlier.entry, entry)) {
+      earlier.rowTypeImports.push(...rowTypeImports);
+    } else {
       throw new GeneratorError(
         duplicateMessage(earlier.entry, earlier.location, entry, at),
         at,
       );
     }
   }
-  return [...byKey.values()].map(({ entry }) => entry);
+  return [...byKey.values()].map(({ entry, rowTypeImports }) => ({
+    ...entry,
+    rowTypeImport: firstRowTypeImport(rowTypeImports, project.root),
+  }));
+}
+
+type RowTypeImport = NonNullable<GeneratedEntry["rowTypeImport"]>;
+
+/**
+ * The first of `candidates` by file, relative to `root` (so the choice does
+ * not depend on where the project is checked out), then by name.
+ */
+function firstRowTypeImport(
+  candidates: readonly RowTypeImport[],
+  root: string,
+): RowTypeImport | undefined {
+  const file = (candidate: RowTypeImport): string =>
+    path.relative(root, candidate.file).split(path.sep).join("/");
+  return [...candidates].sort(
+    (a, b) => compare(file(a), file(b)) || compare(a.name, b.name),
+  )[0];
 }
 
 function duplicateMessage(
-  first: GeneratedEntry,
+  first: Omit<GeneratedEntry, "rowTypeImport">,
   firstAt: SourceLocation,
-  second: GeneratedEntry,
+  second: Omit<GeneratedEntry, "rowTypeImport">,
   secondAt: SourceLocation,
 ): string {
   const key = `models[${JSON.stringify(first.key)}]`;
@@ -338,7 +355,7 @@ function duplicateMessage(
   if (first.kind !== second.kind) {
     return `${key} would hold both a table (${where(first.kind === "table" ? firstAt : secondAt)}) and a view (${where(first.kind === "view" ? firstAt : secondAt)}). Give one of them another name.`;
   }
-  return `${key} is declared at ${where(firstAt)} and at ${where(secondAt)} with different row types. Declare it once, or give one of them another name${first.kind === "table" ? " or version" : ""}.`;
+  return `${key} is declared at ${where(firstAt)} and at ${where(secondAt)} with different row types (their columns or validation differ). Declare it once, or give one of them another name${first.kind === "table" ? " or version" : ""}.`;
 }
 
 /**

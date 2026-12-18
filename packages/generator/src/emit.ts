@@ -204,7 +204,9 @@ class TypeImports {
       .relative(path.dirname(this.generatedFilePath), file)
       .split(path.sep)
       .join("/");
-    const prefixed = relative.startsWith(".") ? relative : `./${relative}`;
+    // path.relative never starts with "./"; a name like `.rows` is a
+    // directory, not a relative prefix.
+    const prefixed = relative.startsWith("../") ? relative : `./${relative}`;
     return withRuntimeExtension(prefixed, this.esm);
   }
 }

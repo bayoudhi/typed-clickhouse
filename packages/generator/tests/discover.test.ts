@@ -278,15 +278,16 @@ export const again = new OlapTable<Alias>("events", {}, models.events);
           path.join(root, "app/tch.generated.ts"),
           "utf8",
         );
+        // Both are rows.ts exports: the first by name.
         expect(generated).to.include(
-          '  readonly "events": GeneratedTable<EventRow>;\n',
+          '  readonly "events": GeneratedTable<Alias>;\n',
         );
-        expect(generated).not.to.include("Alias");
+        expect(generated).to.include('import type { Alias } from "./rows";\n');
       },
     );
   });
 
-  it("fails on the same key with row types of the same shape declared apart", function () {
+  it("merges row types declared apart with the same metadata, typed by the first by file, then name", function () {
     const a = `${IMPORTS}
 import { EventRow } from "./rows";
 export const events = new OlapTable<EventRow>("events", {}, models.events);
@@ -303,10 +304,43 @@ export const twin = new OlapTable<Twin>("events", {}, models.events);
         "app/b.ts": b,
       },
       (root) => {
-        const error = generatorError(() =>
-          generateModels({ projectRoot: root, check: false }),
+        const result = generateModels({ projectRoot: root, check: false });
+        expect(result.status).to.equal("written");
+        const generated = fs.readFileSync(result.path, "utf8");
+        expect(generated.match(/^ {2}"events": \{$/gm)).to.have.length(1);
+        // a.ts's resource comes first, but app/b.ts sorts before app/rows.ts.
+        expect(generated).to.include(
+          '  readonly "events": GeneratedTable<Twin>;\n',
         );
-        expect(error.message).to.include("with different row types");
+        expect(generated).to.include('import type { Twin } from "./b";\n');
+        expect(generated).not.to.include("EventRow");
+      },
+    );
+  });
+
+  it("merges row types declared apart, preferring one it can import", function () {
+    const a = `${IMPORTS}
+interface Hidden { id: string }
+export const events = new OlapTable<Hidden>("events", {}, models.events);
+`;
+    const b = `${IMPORTS}
+import { EventRow } from "./rows";
+export const again = new OlapTable<EventRow>("events", {}, models.events);
+`;
+    withTempDir(
+      {
+        "tsconfig.json": tsconfig(),
+        "app/rows.ts": ROWS,
+        "app/a.ts": a,
+        "app/b.ts": b,
+      },
+      (root) => {
+        const result = generateModels({ projectRoot: root, check: false });
+        const generated = fs.readFileSync(result.path, "utf8");
+        expect(generated).to.include(
+          '  readonly "events": GeneratedTable<EventRow>;\n',
+        );
+        expect(generated).not.to.include("not type-checked");
       },
     );
   });

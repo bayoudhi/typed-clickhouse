@@ -305,6 +305,29 @@ export const events = new OlapTable<EventRow>("events", {}, models.events);
     );
   });
 
+  it("imports a row type under a dot-prefixed directory by a relative path that compiles", function () {
+    const tables = `import { OlapTable } from "@typed-clickhouse/core";
+import { models } from "./tch.generated";
+import { EventRow } from "./.rows/events";
+
+export const events = new OlapTable<EventRow>("events", {}, models.events);
+`;
+    withTempDir(
+      {
+        "tsconfig.json": tsconfig(STRICTEST, { include: ["app"] }),
+        "app/.rows/events.ts": ROWS,
+        "app/tables.ts": tables,
+      },
+      (root) => {
+        generateModels({ projectRoot: root, check: false });
+        expect(readGenerated(root)).to.include(
+          'import type { EventRow } from "./.rows/events";\n',
+        );
+        expect(generatedFileDiagnostics(root)).to.deep.equal([]);
+      },
+    );
+  });
+
   it("unresolved import: fails at the line importing a row type from a missing module", function () {
     const tables = `import { OlapTable } from "@typed-clickhouse/core";
 import { models } from "./tch.generated";
@@ -324,6 +347,109 @@ export const events = new OlapTable<EventRow>("events", {}, models.events);
         });
         expect(error.message).to.include("./missing");
         expect(fs.existsSync(generatedPath(root))).to.equal(false);
+      },
+    );
+  });
+
+  describe("an @typed-clickhouse/core import that does not resolve", function () {
+    // Without the library, no class resolves to OlapTable: generate would
+    // find no resource and write an empty models object over a good file.
+    const GOOD = "// a good generated file, from an earlier run\n";
+
+    for (const [label, compilerOptions] of [
+      ["the package is not installed", { paths: {} }],
+      [
+        "a paths alias points nowhere",
+        { paths: { "@typed-clickhouse/core": ["./nowhere.ts"] } },
+      ],
+    ] as const) {
+      it(`fails at the import, and leaves the file alone: ${label}`, function () {
+        withTempDir(
+          {
+            "tsconfig.json": tsconfig(compilerOptions, { include: ["app"] }),
+            "app/rows.ts": ROWS,
+            "app/tables.ts": EVENTS_ONLY,
+            "app/tch.generated.ts": GOOD,
+          },
+          (root) => {
+            for (const check of [false, true]) {
+              const error = generatorError(() =>
+                generateModels({ projectRoot: root, check }),
+              );
+              expect(error.location).to.deep.equal({
+                file: "app/tables.ts",
+                line: lineOf(EVENTS_ONLY, "@typed-clickhouse/core"),
+              });
+              expect(error.message).to.include('"@typed-clickhouse/core"');
+            }
+            expect(readGenerated(root)).to.equal(GOOD);
+          },
+        );
+      });
+    }
+
+    it("fails on a type-only import in a file with no resource", function () {
+      const rows = `import type { UInt32 } from "@typed-clickhouse/core";
+
+export interface EventRow {
+  id: string;
+  count: UInt32;
+}
+`;
+      withTempDir(
+        {
+          "tsconfig.json": tsconfig({ paths: {} }, { include: ["app"] }),
+          "app/rows.ts": rows,
+        },
+        (root) => {
+          const error = generatorError(() =>
+            generateModels({ projectRoot: root, check: false }),
+          );
+          expect(error.location).to.deep.equal({
+            file: "app/rows.ts",
+            line: 1,
+          });
+          expect(fs.existsSync(generatedPath(root))).to.equal(false);
+        },
+      );
+    });
+  });
+
+  it("rewrites a damaged generated file that no longer exports models", function () {
+    withTempDir(
+      { ...PROJECT, "app/tch.generated.ts": "export const nope = 1;\n" },
+      (root) => {
+        const result = generateModels({ projectRoot: root, check: false });
+
+        expect(result.status).to.equal("written");
+        expect(readGenerated(root)).to.include("export const models: {");
+        expect(generatedFileDiagnostics(root)).to.deep.equal([]);
+      },
+    );
+  });
+
+  it("still fails on a missing name in the generated file's import of another module", function () {
+    const tables = `import { OlapTable } from "@typed-clickhouse/core";
+import { models } from "./tch.generated";
+import { Missing } from "./rows";
+
+export const events = new OlapTable<Missing>("events", {}, models.events);
+`;
+    withTempDir(
+      {
+        ...PROJECT,
+        "app/tables.ts": tables,
+        "app/tch.generated.ts": "export const nope = 1;\n",
+      },
+      (root) => {
+        const error = generatorError(() =>
+          generateModels({ projectRoot: root, check: false }),
+        );
+        expect(error.location).to.deep.equal({
+          file: "app/tables.ts",
+          line: lineOf(tables, "Missing }"),
+        });
+        expect(error.message).to.include("Missing");
       },
     );
   });
@@ -584,6 +710,27 @@ export const events = new OlapTable<EventRow>("events", {}, models.audit);
         expect(failed.stderr).to.equal(
           `app/tables.ts:${lineOf(tables, "new ")}: OlapTable "events" was given models["audit"]. Pass models["events"].\n`,
         );
+      },
+    );
+  });
+
+  it("exits 2 when @typed-clickhouse/core does not resolve, and writes nothing", function () {
+    withTempDir(
+      {
+        "tsconfig.json": tsconfig({ paths: {} }, { include: ["app"] }),
+        "app/rows.ts": ROWS,
+        "app/tables.ts": EVENTS_ONLY,
+      },
+      (root) => {
+        const { code, stdout, stderr } = run(["--check"], root);
+        expect(code).to.equal(2);
+        expect(stdout).to.equal("");
+        expect(stderr).to.match(
+          /^app\/tables\.ts:1: .*"@typed-clickhouse\/core"/,
+        );
+        const { code: writeCode } = run([], root);
+        expect(writeCode).to.equal(2);
+        expect(fs.existsSync(generatedPath(root))).to.equal(false);
       },
     );
   });

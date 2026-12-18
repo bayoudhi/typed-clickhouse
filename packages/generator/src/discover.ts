@@ -2,7 +2,11 @@ import * as path from "node:path";
 import {
   isComputedPropertyName,
   isElementAccessExpression,
+  isExportDeclaration,
+  isExternalModuleReference,
   isIdentifier,
+  isImportDeclaration,
+  isImportEqualsDeclaration,
   isNewExpression,
   isNoSubstitutionTemplateLiteral,
   isNumericLiteral,
@@ -19,6 +23,7 @@ import {
   type NewExpression,
   type Node,
   type PropertyName,
+  type SourceFile,
   type TypeNode,
 } from "typescript/ast";
 import {
@@ -86,6 +91,11 @@ const LIBRARY_PATHS = [
  * literal; a `MaterializedView`'s `materializedViewName`. A key that is not a
  * literal, or a `models.x` argument naming another key, fails with a
  * {@link GeneratorError} at the `new` expression.
+ *
+ * An import of `@typed-clickhouse/core` that does not resolve (the package is
+ * not installed, or a tsconfig `paths` entry points nowhere) fails at that
+ * import: no class would resolve to the library's, so every resource would
+ * go unseen and the generated file would be emptied.
  */
 export function findResources(project: GeneratorProject): DiscoveredResource[] {
   const generated = generatedFilePath(project.root);
@@ -99,6 +109,7 @@ export function findResources(project: GeneratorProject): DiscoveredResource[] {
   for (const { file } of files) {
     const sourceFile = project.program.getSourceFile(file);
     if (sourceFile === undefined) continue;
+    failOnUnresolvedLibrary(sourceFile, project);
     const candidates: NewExpression[] = [];
     const visit = (node: Node): void => {
       if (isNewExpression(node) && node.typeArguments?.length === 1) {
@@ -113,6 +124,39 @@ export function findResources(project: GeneratorProject): DiscoveredResource[] {
     }
   }
   return resources;
+}
+
+const LIBRARY_MODULE = "@typed-clickhouse/core";
+
+function failOnUnresolvedLibrary(
+  sourceFile: SourceFile,
+  project: GeneratorProject,
+): void {
+  for (const statement of sourceFile.statements) {
+    const specifier =
+      isImportDeclaration(statement) || isExportDeclaration(statement) ?
+        statement.moduleSpecifier
+      : (
+        isImportEqualsDeclaration(statement) &&
+        isExternalModuleReference(statement.moduleReference)
+      ) ?
+        statement.moduleReference.expression
+      : undefined;
+    if (
+      specifier === undefined ||
+      !isStringLiteral(specifier) ||
+      specifier.text !== LIBRARY_MODULE
+    ) {
+      continue;
+    }
+    // A resolved module specifier has the module's symbol.
+    if (project.checker.getSymbolAtLocation(specifier) === undefined) {
+      throw new GeneratorError(
+        `Cannot find module "${LIBRARY_MODULE}" or its type declarations, so no OlapTable or MaterializedView can be found. Install it, or fix the tsconfig "paths" entry that maps it.`,
+        project.locate(specifier),
+      );
+    }
+  }
 }
 
 /** The project's own TypeScript sources: no declaration files, no packages. */
