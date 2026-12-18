@@ -136,8 +136,9 @@ npx typed-clickhouse generate models --check
 
 It writes nothing. It exits `0` when the file is up to date, `1` when it is
 missing or out of date, and `2` on an error. `plan` and `migrate` write the
-file themselves before they compile. Plain `tsc` and your application do not,
-so this is the step that stops a stale file from shipping.
+file themselves before they compile, and so does `build`, in the copy of the
+project it packages rather than in your tree. Plain `tsc` and your application
+do not, so this is the step that stops a stale file from shipping.
 
 ### 7. Stop using `WebApp`
 

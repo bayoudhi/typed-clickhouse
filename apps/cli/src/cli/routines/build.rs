@@ -263,11 +263,12 @@ pub fn build_package(project: &Project) -> Result<PathBuf, BuildError> {
         }
     }
 
-    // For TypeScript projects, modify tsconfig.json to add baseUrl
+    // For TypeScript projects, keep a baseUrl the user already has valid from the packager
+    // directory. None is added: TypeScript 6.0 deprecates the option and 7.1 removes it.
     if project.language == SupportedLanguages::Typescript {
         let tsconfig_path = package_dir.join(TSCONFIG_JSON);
         if tsconfig_path.exists() {
-            modify_tsconfig_baseurl(&tsconfig_path)?;
+            rebase_tsconfig_base_url(&tsconfig_path)?;
         }
     }
 
@@ -496,16 +497,23 @@ fn create_archive(project: &Project, package_dir: &Path) -> Result<PathBuf, Buil
     Ok(archive_path)
 }
 
-/// Modifies the tsconfig.json file to add baseUrl for proper path resolution.
+/// Rebases the `baseUrl` of the packaged tsconfig.json, when it has one.
 ///
-/// This function reads the tsconfig.json file, parses it as JSON, and conditionally
-/// adds the baseUrl field pointing to "../../" (relative to .tch/packager) if one
-/// doesn't already exist. If a baseUrl is already present, it preserves the existing
-/// value to respect user configuration.
+/// The packaged copy of the project lives two directories down, in `.tch/packager`, so a
+/// `baseUrl` the user chose (relative to their own tsconfig.json) would name another directory
+/// there. A safe relative value is rewritten to name the same directory of the original project
+/// (see [`adjust_base_url_for_packager`]); any other value is left as it is.
+///
+/// It never adds a `baseUrl`. TypeScript 6.0 deprecates the option (TS5101) and 7.1 removes it
+/// (TS5102), so a tsconfig that gained one would fail to compile on every supported compiler. None
+/// is needed: `paths` resolve relative to the tsconfig.json since TypeScript 4.1, the packager
+/// holds its own copy of `node_modules`, and a project that compiles in place without a `baseUrl`
+/// does not import by a non-relative name that only a `baseUrl` would resolve. A tsconfig.json
+/// with no `baseUrl` is not rewritten, so its comments survive too.
 ///
 /// # Arguments
 ///
-/// * `tsconfig_path` - Path to the tsconfig.json file to modify
+/// * `tsconfig_path` - Path to the packaged tsconfig.json
 ///
 /// # Returns
 ///
@@ -515,16 +523,19 @@ fn create_archive(project: &Project, package_dir: &Path) -> Result<PathBuf, Buil
 ///
 /// Returns a `BuildError` if:
 /// - Reading the tsconfig.json file fails
-/// - Parsing the JSON fails
+/// - The file mentions `baseUrl` but does not parse as JSON
 /// - Writing the modified file fails
-fn modify_tsconfig_baseurl(tsconfig_path: &Path) -> Result<(), BuildError> {
-    info!("Modifying tsconfig.json to add baseUrl");
-
+fn rebase_tsconfig_base_url(tsconfig_path: &Path) -> Result<(), BuildError> {
     // Read the current tsconfig.json
     let content = fs::read_to_string(tsconfig_path).map_err(|err| {
         error!("Failed to read tsconfig.json: {}", err);
         BuildError::FileCopyFailed("tsconfig.json".to_string(), err.to_string())
     })?;
+
+    if !content.contains("baseUrl") {
+        debug!("tsconfig.json has no baseUrl, leaving it as it is");
+        return Ok(());
+    }
 
     // Parse as JSON
     let mut tsconfig: serde_json::Value = serde_json::from_str(&content).map_err(|err| {
@@ -532,55 +543,8 @@ fn modify_tsconfig_baseurl(tsconfig_path: &Path) -> Result<(), BuildError> {
         BuildError::FileCopyFailed("tsconfig.json".to_string(), err.to_string())
     })?;
 
-    // Handle baseUrl in compilerOptions
-    if let Some(compiler_options) = tsconfig.get_mut("compilerOptions") {
-        if let Some(compiler_obj) = compiler_options.as_object_mut() {
-            // Check if baseUrl already exists and get its value
-            let existing_base_url = compiler_obj.get("baseUrl").cloned();
-
-            if let Some(existing_base_url) = existing_base_url {
-                if let Some(base_url_str) = existing_base_url.as_str() {
-                    let modified_base_url = adjust_base_url_for_packager(base_url_str);
-                    match modified_base_url {
-                        Some(new_url) => {
-                            compiler_obj.insert(
-                                "baseUrl".to_string(),
-                                serde_json::Value::String(new_url.clone()),
-                            );
-                            info!(
-                                "Modified existing baseUrl from \"{}\" to \"{}\"",
-                                base_url_str, new_url
-                            );
-                        }
-                        None => {
-                            info!(
-                                "Found complex baseUrl: \"{}\", preserving it unchanged",
-                                base_url_str
-                            );
-                            info!("You may need to manually adjust path resolution for the packaged application");
-                        }
-                    }
-                } else {
-                    info!("Found non-string baseUrl, preserving it unchanged");
-                }
-            } else {
-                // Add baseUrl only if it doesn't exist
-                compiler_obj.insert(
-                    "baseUrl".to_string(),
-                    serde_json::Value::String("../../".to_string()),
-                );
-                info!("Added baseUrl: \"../../\" to tsconfig.json");
-            }
-        }
-    } else {
-        // If compilerOptions doesn't exist, create it with baseUrl
-        let mut compiler_options = serde_json::Map::new();
-        compiler_options.insert(
-            "baseUrl".to_string(),
-            serde_json::Value::String("../../".to_string()),
-        );
-        tsconfig["compilerOptions"] = serde_json::Value::Object(compiler_options);
-        info!("Created compilerOptions with baseUrl: \"../../\"");
+    if !rebase_base_url(&mut tsconfig) {
+        return Ok(());
     }
 
     // Write the modified tsconfig back to file
@@ -594,8 +558,49 @@ fn modify_tsconfig_baseurl(tsconfig_path: &Path) -> Result<(), BuildError> {
         BuildError::FileCopyFailed("tsconfig.json".to_string(), err.to_string())
     })?;
 
-    info!("Successfully processed baseUrl in tsconfig.json");
+    info!("Successfully rebased baseUrl in tsconfig.json");
     Ok(())
+}
+
+/// Rebases `compilerOptions.baseUrl` of a parsed tsconfig.json in place, when it holds a string
+/// that [`adjust_base_url_for_packager`] can adjust. Never adds one.
+///
+/// Returns whether the tsconfig changed.
+fn rebase_base_url(tsconfig: &mut serde_json::Value) -> bool {
+    let Some(compiler_options) = tsconfig
+        .get_mut("compilerOptions")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return false;
+    };
+
+    let Some(existing_base_url) = compiler_options.get("baseUrl") else {
+        return false;
+    };
+
+    let Some(base_url_str) = existing_base_url.as_str() else {
+        info!("Found non-string baseUrl, preserving it unchanged");
+        return false;
+    };
+
+    match adjust_base_url_for_packager(base_url_str) {
+        Some(new_url) => {
+            info!(
+                "Modified existing baseUrl from \"{}\" to \"{}\"",
+                base_url_str, new_url
+            );
+            compiler_options.insert("baseUrl".to_string(), serde_json::Value::String(new_url));
+            true
+        }
+        None => {
+            info!(
+                "Found complex baseUrl: \"{}\", preserving it unchanged",
+                base_url_str
+            );
+            info!("You may need to manually adjust path resolution for the packaged application");
+            false
+        }
+    }
 }
 
 /// Adjusts a baseUrl for the packager directory structure.
@@ -657,5 +662,176 @@ fn adjust_base_url_for_packager(base_url: &str) -> Option<String> {
             debug!("Rejecting complex baseUrl: {}", trimmed);
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Writes `content` as a tsconfig.json in a fresh directory.
+    fn packaged_tsconfig(content: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(TSCONFIG_JSON);
+        fs::write(&path, content).unwrap();
+        (dir, path)
+    }
+
+    fn compiler_options_of(path: &Path) -> serde_json::Value {
+        let tsconfig: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        tsconfig["compilerOptions"].clone()
+    }
+
+    #[test]
+    fn rebasing_never_adds_a_base_url() {
+        // TypeScript 6.0 deprecates baseUrl (TS5101) and 7.1 removes it (TS5102).
+        for mut tsconfig in [
+            json!({ "compilerOptions": { "strict": true } }),
+            json!({ "compilerOptions": {} }),
+            json!({ "include": ["app"] }),
+            json!({}),
+        ] {
+            let before = tsconfig.clone();
+
+            assert!(!rebase_base_url(&mut tsconfig));
+
+            assert_eq!(tsconfig, before, "nothing is added to {before}");
+        }
+    }
+
+    #[test]
+    fn rebasing_keeps_a_base_url_valid_from_the_packager_directory() {
+        for (before, after) in [
+            (".", "../../."),
+            ("./", "../../"),
+            ("./src", "../../src"),
+            ("src", "../../src"),
+            ("", "../../"),
+        ] {
+            let mut tsconfig = json!({
+                "compilerOptions": { "baseUrl": before, "strict": true },
+            });
+
+            assert!(rebase_base_url(&mut tsconfig), "{before:?} is rebased");
+
+            assert_eq!(
+                tsconfig,
+                json!({ "compilerOptions": { "baseUrl": after, "strict": true } }),
+                "{before:?} becomes {after:?}, and nothing else changes"
+            );
+        }
+    }
+
+    #[test]
+    fn rebasing_leaves_a_base_url_it_cannot_adjust_as_it_is() {
+        for base_url in [
+            json!("../shared"),
+            json!(".."),
+            json!("/abs/dir"),
+            json!("C:\\proj"),
+            json!("src/../lib"),
+            json!(3),
+            json!(null),
+        ] {
+            let mut tsconfig = json!({ "compilerOptions": { "baseUrl": base_url } });
+            let before = tsconfig.clone();
+
+            assert!(!rebase_base_url(&mut tsconfig));
+
+            assert_eq!(tsconfig, before, "{base_url} is preserved");
+        }
+    }
+
+    #[test]
+    fn a_tsconfig_without_a_base_url_is_not_rewritten() {
+        // Not parsed either: JSON with comments, which tsconfig.json allows, stays as it was.
+        let content =
+            "{\n  // the compiler's options\n  \"compilerOptions\": { \"strict\": true },\n}\n";
+        let (_dir, path) = packaged_tsconfig(content);
+
+        rebase_tsconfig_base_url(&path).unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), content);
+    }
+
+    #[test]
+    fn a_tsconfig_with_a_base_url_it_cannot_adjust_is_not_rewritten() {
+        let content = r#"{ "compilerOptions": { "baseUrl": "../shared" } }"#;
+        let (_dir, path) = packaged_tsconfig(content);
+
+        rebase_tsconfig_base_url(&path).unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), content);
+    }
+
+    #[test]
+    fn a_tsconfig_with_a_base_url_is_rebased_in_the_file() {
+        let (_dir, path) = packaged_tsconfig(
+            r#"{
+                "compilerOptions": {
+                    "target": "ES2022",
+                    "baseUrl": ".",
+                    "paths": { "@app/*": ["app/*"] }
+                },
+                "include": ["app"]
+            }"#,
+        );
+
+        rebase_tsconfig_base_url(&path).unwrap();
+
+        assert_eq!(
+            compiler_options_of(&path),
+            json!({
+                "target": "ES2022",
+                "baseUrl": "../../.",
+                "paths": { "@app/*": ["app/*"] },
+            })
+        );
+        let tsconfig: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(tsconfig["include"], json!(["app"]));
+    }
+
+    #[test]
+    fn a_tsconfig_that_mentions_base_url_but_is_not_json_is_an_error() {
+        let (_dir, path) = packaged_tsconfig("{ // \"baseUrl\": \".\"\n}");
+
+        assert!(matches!(
+            rebase_tsconfig_base_url(&path),
+            Err(BuildError::FileCopyFailed(..))
+        ));
+    }
+
+    #[test]
+    fn a_missing_tsconfig_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+
+        assert!(matches!(
+            rebase_tsconfig_base_url(&dir.path().join(TSCONFIG_JSON)),
+            Err(BuildError::FileCopyFailed(..))
+        ));
+    }
+
+    #[test]
+    fn adjusting_a_base_url_prepends_the_packager_depth() {
+        assert_eq!(adjust_base_url_for_packager("."), Some("../../.".into()));
+        assert_eq!(adjust_base_url_for_packager("./"), Some("../../".into()));
+        assert_eq!(
+            adjust_base_url_for_packager(" ./src "),
+            Some("../../src".into())
+        );
+        assert_eq!(
+            adjust_base_url_for_packager("src"),
+            Some("../../src".into())
+        );
+        assert_eq!(adjust_base_url_for_packager(""), Some("../../".into()));
+        assert_eq!(adjust_base_url_for_packager("  "), Some("../../".into()));
+        assert_eq!(adjust_base_url_for_packager("../x"), None);
+        assert_eq!(adjust_base_url_for_packager(".."), None);
+        assert_eq!(adjust_base_url_for_packager("/x"), None);
+        assert_eq!(adjust_base_url_for_packager("C:\\x"), None);
+        assert_eq!(adjust_base_url_for_packager("a/../b"), None);
     }
 }

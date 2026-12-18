@@ -100,7 +100,10 @@ npx typed-clickhouse generate models
 It prints `Wrote app/tch.generated.ts`, or `app/tch.generated.ts is up to date`
 when nothing changed. The commands that load your code (`plan`, `migrate` and
 the others) also write it before they compile, so the CLI never reads a stale
-file. Plain `tsc` and your application do not, so check it in CI:
+file. `build` writes it too, but into the copy of your project that it packages
+(`.tch/packager`), not into your source tree: the ZIP carries a fresh file and
+yours is left as it is. Plain `tsc` and your application do not write it, so
+check it in CI:
 
 ```bash
 npx typed-clickhouse generate models --check

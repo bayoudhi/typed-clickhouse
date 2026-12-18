@@ -97,7 +97,9 @@ npx typed-clickhouse plan
 ```
 
 `plan` and the other commands that read your code regenerate the file before
-they compile, so the CLI never reads a stale one.
+they compile, so the CLI never reads a stale one. `build` does the same in the
+copy of the project it packages (`.tch/packager`), so the ZIP carries a fresh
+file and the one in your tree is left as it is.
 
 **4. Apply it:**
 
