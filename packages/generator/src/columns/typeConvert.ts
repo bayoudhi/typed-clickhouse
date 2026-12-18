@@ -139,10 +139,6 @@ const handleAggregated = (
       });
     return { functionName: functionStringLiteral.value, argumentTypes };
   } else {
-    console.log(
-      "[CompilerPlugin] Unexpected type inside Aggregated",
-      functionStringLiteral,
-    );
     return undefined;
   }
 };
@@ -308,10 +304,6 @@ const handleSimpleAggregated = (
     )[2];
     return { functionName: functionStringLiteral.value, argumentType };
   } else {
-    console.log(
-      "[CompilerPlugin] Unexpected type inside SimpleAggregated",
-      functionStringLiteral,
-    );
     return undefined;
   }
 };
@@ -375,11 +367,7 @@ const handleTtl = (t: Type, checker: Checker): string | null => {
   return ttlType.value;
 };
 
-const handleNumberType = (
-  t: Type,
-  checker: Checker,
-  fieldName: string,
-): string => {
+const handleNumberType = (t: Type, checker: Checker): string => {
   // Detect Decimal(P, S) annotation on number via ClickHouseDecimal
   const decimalPrecisionSymbol = getPropertyDeep(t, "_clickhouse_precision");
   const decimalScaleSymbol = getPropertyDeep(t, "_clickhouse_scale");
@@ -413,11 +401,7 @@ const handleNumberType = (
 
     for (const prop of props) {
       const valueSymbol = prop.getProperty("value");
-      if (valueSymbol === undefined) {
-        console.log(
-          `[CompilerPlugin] Props.value is undefined for ${fieldName}`,
-        );
-      } else {
+      if (valueSymbol !== undefined) {
         const valueTypeLiteral = checker.getTypeOfSymbol(valueSymbol);
         const numberTypeMappings = {
           float: "Float32",
@@ -436,15 +420,6 @@ const handleNumberType = (
         );
         if (match) {
           return match[1];
-        } else {
-          const typeString =
-            valueTypeLiteral.isStringLiteralType() ?
-              valueTypeLiteral.value
-            : "unknown";
-
-          console.log(
-            `[CompilerPlugin] Other number types are not supported: ${typeString} in field ${fieldName}`,
-          );
         }
       }
     }
@@ -469,7 +444,6 @@ const isStringLiteral = (t: Type, checker: Checker, lit: string): boolean =>
 const handleStringType = (
   t: Type,
   checker: Checker,
-  fieldName: string,
   annotations: [string, any][],
 ): string => {
   // Check for FixedString(N) annotation
@@ -502,11 +476,7 @@ const handleStringType = (
 
     for (const prop of props) {
       const valueSymbol = prop.getProperty("value");
-      if (valueSymbol === undefined) {
-        console.log(
-          `[CompilerPlugin] Props.value is undefined for ${fieldName}`,
-        );
-      } else {
+      if (valueSymbol !== undefined) {
         const valueTypeLiteral = checker.getTypeOfSymbol(valueSymbol);
         if (isStringLiteral(valueTypeLiteral, checker, "uuid")) {
           return "UUID";
@@ -573,15 +543,6 @@ const handleStringType = (
           }
 
           return `Decimal(${precision}, ${scale})`;
-        } else {
-          const typeString =
-            valueTypeLiteral.isStringLiteralType() ?
-              valueTypeLiteral.value
-            : "unknown";
-
-          console.log(
-            `[CompilerPlugin] Unknown format: ${typeString} in field ${fieldName}`,
-          );
         }
       }
     }
@@ -877,9 +838,9 @@ const tsTypeToDataType = (
         }
       }
     } else if (checker.isTypeAssignableTo(nonNull, checker.getStringType())) {
-      dataType = handleStringType(nonNull, checker, fieldName, annotations);
+      dataType = handleStringType(nonNull, checker, annotations);
     } else if (isNumberType(nonNull, checker)) {
-      dataType = handleNumberType(nonNull, checker, fieldName);
+      dataType = handleNumberType(nonNull, checker);
     } else if (checker.isTypeAssignableTo(nonNull, checker.getBooleanType())) {
       dataType = "Boolean";
     } else if (getGeometryMappedType(nonNull, checker) !== null) {
@@ -1008,7 +969,6 @@ export const toColumns = (
     !options.allowIndexSignatures &&
     checker.getIndexInfosOfType(t).length !== 0
   ) {
-    console.log("[CompilerPlugin]", checker.getIndexInfosOfType(t));
     throwIndexTypeError(t, checker);
   }
 

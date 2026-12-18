@@ -11,6 +11,9 @@ export default defineConfig({
     "src/tch-runner.ts",
     "src/dmv2/index.ts",
     "src/testing/index.ts",
+    // The generator (packages/generator) imports getSourceDir and
+    // detectModuleSystem from here: it imports only fs and path.
+    "src/compiler-config.ts",
   ],
   format: ["cjs", "esm"],
   dts: true, // Generate declaration file (.d.ts)

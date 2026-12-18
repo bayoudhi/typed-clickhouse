@@ -35,21 +35,6 @@ const VERDICTS: Readonly<Record<string, Verdicts>> = JSON.parse(
   fs.readFileSync(path.join(PARITY_DIR, "verdicts-0.3.2.json"), "utf8"),
 );
 
-/**
- * `fn`'s result, with console.log silenced while it runs. toColumns keeps
- * lib's `[CompilerPlugin]` notes (for instance on `Format<"email">`, which
- * has no column type of its own); they are not what this test checks.
- */
-function quietly<T>(fn: () => T): T {
-  const log = console.log;
-  console.log = () => {};
-  try {
-    return fn();
-  } finally {
-    console.log = log;
-  }
-}
-
 interface Built {
   readonly node: ValidationNode<ExpressionSource>;
   readonly columns: readonly Column[];
@@ -81,9 +66,9 @@ function buildCorpus(): Map<string, Built> {
           project.locate(statement),
         ),
         // OlapTable's columns: no index signatures.
-        columns: quietly(() =>
-          toColumns(type, project.checker, { allowIndexSignatures: false }),
-        ),
+        columns: toColumns(type, project.checker, {
+          allowIndexSignatures: false,
+        }),
       });
     }
     return built;

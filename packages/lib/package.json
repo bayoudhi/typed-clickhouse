@@ -33,6 +33,11 @@
       "import": "./dist/testing/index.mjs",
       "require": "./dist/testing/index.js"
     },
+    "./compiler-config": {
+      "types": "./dist/compiler-config.d.ts",
+      "import": "./dist/compiler-config.mjs",
+      "require": "./dist/compiler-config.js"
+    },
     "./dist/compilerPlugin": "./dist/compilerPlugin.js",
     "./dist/tch-tspc": "./dist/tch-tspc.js",
     "./dist/tch-runner": "./dist/tch-runner.js",

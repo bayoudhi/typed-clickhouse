@@ -1,7 +1,13 @@
 export { toColumns } from "./columns/typeConvert";
 export type { ToColumnsOptions } from "./columns/typeConvert";
+export { findResources } from "./discover";
+export type { DiscoveredResource } from "./discover";
+export { emitGeneratedFile } from "./emit";
+export type { GeneratedEntry } from "./emit";
 export { GeneratorError } from "./errors";
 export type { SourceLocation } from "./errors";
+export { generateModels } from "./generate";
+export type { GenerateResult } from "./generate";
 export { openProject } from "./project";
 export type { GeneratorProject } from "./project";
 export { readTagChecks } from "./validation/tags";
