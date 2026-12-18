@@ -41,7 +41,7 @@ use crate::utilities::constants::PROJECT_CONFIG_FILE;
 use crate::utilities::constants::TSCONFIG_JSON;
 use crate::utilities::package_managers::{detect_package_manager, get_lock_file_path};
 use crate::utilities::system;
-use crate::utilities::system::copy_directory;
+use crate::utilities::system::{copy_directory, failure_output};
 
 /// Represents errors that can occur during the build process.
 ///
@@ -293,7 +293,7 @@ pub fn build_package(project: &Project) -> Result<PathBuf, BuildError> {
     }
 
     // Run typed-clickhouse check with --write-infra-map
-    run_check(&package_dir).map_err(|e| BuildError::CheckFailed(e.to_string()))?;
+    run_check(&package_dir)?;
 
     // Create README with deployment instructions
     create_readme(&package_dir).map_err(|e| BuildError::ReadmeFailed(e.to_string()))?;
@@ -386,15 +386,28 @@ fn run_check(package_dir: &PathBuf) -> Result<(), BuildError> {
 
     cmd.current_dir(package_dir);
     cmd.args(["check", "--write-infra-map"]);
-    let output = cmd.output()?;
+    let output = cmd.output().map_err(|e| {
+        BuildError::CheckFailed(format!("Failed to start typed-clickhouse check: {e}"))
+    })?;
     if !output.status.success() {
-        return Err(BuildError::CheckFailed(
-            "typed-clickhouse check failed".to_string(),
-        ));
+        return Err(BuildError::CheckFailed(check_failure_message(
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+        )));
     }
 
     info!("`check` completed successfully");
     Ok(())
+}
+
+/// The message of a failed `typed-clickhouse check`: what it printed on stderr, then on stdout, so
+/// that a build that fails there shows the cause (a TypeScript or generator error, say) and not
+/// only that the check failed.
+fn check_failure_message(stdout: &str, stderr: &str) -> String {
+    match failure_output(stdout, stderr) {
+        Some(output) => format!("typed-clickhouse check failed:\n{output}"),
+        None => "typed-clickhouse check failed without printing anything".to_string(),
+    }
 }
 
 /// Creates a README file with deployment instructions in the package directory.
@@ -802,6 +815,39 @@ mod tests {
             rebase_tsconfig_base_url(&path),
             Err(BuildError::FileCopyFailed(..))
         ));
+    }
+
+    #[test]
+    fn a_failed_check_shows_stderr_then_stdout() {
+        assert_eq!(
+            check_failure_message(
+                "app/index.ts(3,5): error TS2322: nope.\n",
+                "tch-build: TypeScript reported errors\n"
+            ),
+            "typed-clickhouse check failed:\n\
+             tch-build: TypeScript reported errors\n\
+             app/index.ts(3,5): error TS2322: nope."
+        );
+    }
+
+    #[test]
+    fn a_failed_check_skips_a_stream_that_printed_nothing() {
+        assert_eq!(
+            check_failure_message(" \n", "error TS5102: Option 'baseUrl' has been removed.\n"),
+            "typed-clickhouse check failed:\nerror TS5102: Option 'baseUrl' has been removed."
+        );
+        assert_eq!(
+            check_failure_message("error TS1005: ';' expected.\n", ""),
+            "typed-clickhouse check failed:\nerror TS1005: ';' expected."
+        );
+    }
+
+    #[test]
+    fn a_failed_check_that_printed_nothing_says_so() {
+        assert_eq!(
+            check_failure_message("", "  \n"),
+            "typed-clickhouse check failed without printing anything"
+        );
     }
 
     #[test]

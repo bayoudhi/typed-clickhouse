@@ -33,6 +33,23 @@ pub fn copy_directory(source: &PathBuf, destination: &PathBuf) -> Result<(), std
     Ok(())
 }
 
+/// What a failed subprocess printed: stderr, then stdout, each trimmed, an empty one skipped, the
+/// two joined by a newline. `None` when it printed nothing.
+///
+/// Some tools print their errors on stderr and others on stdout (`tsc` prints its diagnostics on
+/// stdout), so a failure message needs both.
+pub fn failure_output(stdout: &str, stderr: &str) -> Option<String> {
+    let parts: Vec<&str> = [stderr.trim(), stdout.trim()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
+    }
+}
+
 pub fn file_name_contains(path: &Path, arbitry_string: &str) -> bool {
     path.file_name()
         .unwrap()

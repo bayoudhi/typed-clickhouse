@@ -369,7 +369,7 @@ pub async fn top_command_handler(
                     build_package(&project_arc).map_err(|e| {
                         RoutineFailure::error(Message {
                             action: "Build".to_string(),
-                            details: format!("Failed to build package: {e:?}"),
+                            details: format!("Failed to build package: {e}"),
                         })
                     })
                 },

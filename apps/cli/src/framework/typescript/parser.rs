@@ -5,6 +5,7 @@ use serde_json::Value;
 use crate::framework::typescript::node_tool::{node_tool_command, run_captured, NodeTool};
 use crate::project::Project;
 use crate::utilities::constants::CLI_PROJECT_INTERNAL_DIR;
+use crate::utilities::system::failure_output;
 
 #[derive(Debug, thiserror::Error)]
 #[error("Failed to parse the typescript file")]
@@ -99,15 +100,8 @@ pub fn ensure_typescript_compiled(project: &Project) -> Result<(), TypescriptPar
 /// What `tch-build` printed when it failed. tsc prints its diagnostics on stdout, while the
 /// generator's errors and the unsupported-TypeScript message go to stderr, so both are needed.
 fn compile_failure_message(stdout: &str, stderr: &str) -> String {
-    let parts: Vec<&str> = [stderr.trim(), stdout.trim()]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect();
-    if parts.is_empty() {
-        "tch-build failed without printing anything".to_string()
-    } else {
-        parts.join("\n")
-    }
+    failure_output(stdout, stderr)
+        .unwrap_or_else(|| "tch-build failed without printing anything".to_string())
 }
 
 #[cfg(test)]
