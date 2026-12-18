@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   isComputedPropertyName,
@@ -24,6 +25,7 @@ import {
   type Node,
   type PropertyName,
   type SourceFile,
+  type StringLiteral,
   type TypeNode,
 } from "typescript/ast";
 import {
@@ -67,13 +69,6 @@ const RESOURCE_CLASSES: Readonly<Record<string, "table" | "view">> = {
 
 const CLASS_NAMES = { table: "OlapTable", view: "MaterializedView" } as const;
 
-/** Where typed-clickhouse's own declarations live, installed or in this repo. */
-const LIBRARY_PATHS = [
-  "@typed-clickhouse/core",
-  "packages/lib/src",
-  "packages/lib/dist",
-];
-
 /**
  * Every `new OlapTable<Row>(…)` and `new MaterializedView<Row>(…)` in the
  * project's files, in file order (by path) and then source order.
@@ -83,10 +78,13 @@ const LIBRARY_PATHS = [
  * `MaterializedView` declared by typed-clickhouse. It is found through the
  * symbol, not the resolved signature, so a call that does not type-check yet
  * (the first run passes `models.x`, which does not exist) is still found.
- * Files in `node_modules`, declaration files, the generated file and
- * typed-clickhouse's own files are skipped: the library compiled from source
- * (a `paths` entry mapping the package to it) holds `new OlapTable<T>(…)`
- * calls of its own, which are not the project's resources.
+ * Files in `node_modules`, declaration files and the generated file are
+ * skipped, and so are typed-clickhouse's own files: the library compiled from
+ * source (a `paths` entry mapping the package to it) holds
+ * `new OlapTable<T>(…)` calls of its own, which are not the project's
+ * resources. Which files are the library's is decided by where
+ * `@typed-clickhouse/core` resolves in this program (see {@link libraryRoots}),
+ * never by what a path is called.
  *
  * Keys come from literal types: an `OlapTable`'s name argument, with the
  * config's `version` appended (`events_1.0`) when it is a non-empty string
@@ -101,14 +99,12 @@ const LIBRARY_PATHS = [
  */
 export function findResources(project: GeneratorProject): DiscoveredResource[] {
   const generated = generatedFilePath(project.root);
-  const files = project.program
+  const sources = project.program
     .getSourceFileNames()
-    .filter(
-      (file) =>
-        isScanned(file) &&
-        !isLibraryFile(file) &&
-        path.resolve(file) !== generated,
-    )
+    .filter((file) => isScanned(file) && path.resolve(file) !== generated);
+  const roots = libraryRoots(sources, project);
+  const files = sources
+    .filter((file) => !isUnder(file, roots))
     .map((file) => ({ file, relative: posixRelative(project.root, file) }))
     .sort((a, b) => compare(a.relative, b.relative));
 
@@ -116,7 +112,6 @@ export function findResources(project: GeneratorProject): DiscoveredResource[] {
   for (const { file } of files) {
     const sourceFile = project.program.getSourceFile(file);
     if (sourceFile === undefined) continue;
-    failOnUnresolvedLibrary(sourceFile, project);
     const candidates: NewExpression[] = [];
     const visit = (node: Node): void => {
       if (isNewExpression(node) && node.typeArguments?.length === 1) {
@@ -126,7 +121,7 @@ export function findResources(project: GeneratorProject): DiscoveredResource[] {
     };
     visit(sourceFile);
     for (const node of candidates) {
-      const kind = resourceKind(node, project.checker);
+      const kind = resourceKind(node, project.checker, roots);
       if (kind !== undefined) resources.push(discover(node, kind, project));
     }
   }
@@ -135,10 +130,9 @@ export function findResources(project: GeneratorProject): DiscoveredResource[] {
 
 const LIBRARY_MODULE = "@typed-clickhouse/core";
 
-function failOnUnresolvedLibrary(
-  sourceFile: SourceFile,
-  project: GeneratorProject,
-): void {
+/** The `"@typed-clickhouse/core"` specifiers a file imports or re-exports. */
+function librarySpecifiers(sourceFile: SourceFile): StringLiteral[] {
+  const specifiers: StringLiteral[] = [];
   for (const statement of sourceFile.statements) {
     const specifier =
       isImportDeclaration(statement) || isExportDeclaration(statement) ?
@@ -150,21 +144,91 @@ function failOnUnresolvedLibrary(
         statement.moduleReference.expression
       : undefined;
     if (
-      specifier === undefined ||
-      !isStringLiteral(specifier) ||
-      specifier.text !== LIBRARY_MODULE
+      specifier !== undefined &&
+      isStringLiteral(specifier) &&
+      specifier.text === LIBRARY_MODULE
     ) {
-      continue;
-    }
-    // A resolved module specifier has the module's symbol.
-    if (project.checker.getSymbolAtLocation(specifier) === undefined) {
-      throw new GeneratorError(
-        `Cannot find module "${LIBRARY_MODULE}" or its type declarations, so no OlapTable or MaterializedView can be found. Install it, or fix the tsconfig "paths" entry that maps it.`,
-        project.locate(specifier),
-      );
+      specifiers.push(specifier);
     }
   }
+  return specifiers;
 }
+
+/**
+ * The directories that hold typed-clickhouse in this program: the package
+ * root of every file an import of `@typed-clickhouse/core` resolves to.
+ * Installed, that is `node_modules/@typed-clickhouse/core`; with a tsconfig
+ * `paths` entry into the repo's source, it is `packages/lib`.
+ *
+ * An import that does not resolve (the package is not installed, or a
+ * `paths` entry points nowhere) fails at that import: no class would resolve
+ * to the library's, so every resource would go unseen and the generated file
+ * would be emptied.
+ */
+function libraryRoots(
+  files: readonly string[],
+  project: GeneratorProject,
+): string[] {
+  const roots = new Set<string>();
+  for (const file of files) {
+    const sourceFile = project.program.getSourceFile(file);
+    if (sourceFile === undefined) continue;
+    for (const specifier of librarySpecifiers(sourceFile)) {
+      // A resolved module specifier has the module's symbol.
+      const module = project.checker.getSymbolAtLocation(specifier);
+      if (module === undefined) {
+        throw new GeneratorError(
+          `Cannot find module "${LIBRARY_MODULE}" or its type declarations, so no OlapTable or MaterializedView can be found. Install it, or fix the tsconfig "paths" entry that maps it.`,
+          project.locate(specifier),
+        );
+      }
+      for (const declaration of module.declarations) {
+        const resolved = declaration.resolve()?.getSourceFile().fileName;
+        if (resolved !== undefined) {
+          roots.add(packageRoot(resolved, project.root));
+        }
+      }
+    }
+  }
+  return [...roots];
+}
+
+/**
+ * The directory of the nearest package.json above `file`, by real path. A
+ * package.json at or above the project's own directory is the project's, not
+ * the library's (a `paths` entry into a directory with no package.json of its
+ * own): the library is then the directory the file sits in.
+ */
+function packageRoot(file: string, projectRoot: string): string {
+  const real = realPath(file);
+  const project = realPath(projectRoot);
+  for (let dir = path.dirname(real); ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, "package.json"))) {
+      return isInside(project, dir) ? path.dirname(real) : dir;
+    }
+    if (path.dirname(dir) === dir) return path.dirname(real);
+  }
+}
+
+/** Is `file`, by real path, inside one of the library `roots`? */
+function isUnder(file: string, roots: readonly string[]): boolean {
+  if (roots.length === 0) return false;
+  const real = realPath(file);
+  return roots.some((root) => isInside(real, root));
+}
+
+/** Is `file` the directory `dir` or something inside it? */
+const isInside = (file: string, dir: string): boolean =>
+  file === dir ||
+  file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+
+const realPath = (file: string): string => {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return path.resolve(file);
+  }
+};
 
 /** The project's own TypeScript sources: no declaration files, no packages. */
 function isScanned(file: string): boolean {
@@ -176,15 +240,10 @@ function isScanned(file: string): boolean {
   );
 }
 
-/** Is this file typed-clickhouse's own: the package, or the repo's source or build? */
-export const isLibraryFile = (file: string): boolean => {
-  const posix = file.split(path.sep).join("/");
-  return LIBRARY_PATHS.some((library) => posix.includes(library));
-};
-
 function resourceKind(
   node: NewExpression,
   checker: Checker,
+  roots: readonly string[],
 ): "table" | "view" | undefined {
   let symbol = checker.getSymbolAtLocation(node.expression);
   if (symbol === undefined) return undefined;
@@ -194,7 +253,7 @@ function resourceKind(
   if (!Object.hasOwn(RESOURCE_CLASSES, symbol.name)) return undefined;
   const declaredByLibrary = symbol.declarations.some((declaration) => {
     const file = declaration.resolve()?.getSourceFile().fileName;
-    return file !== undefined && isLibraryFile(file);
+    return file !== undefined && isUnder(file, roots);
   });
   return declaredByLibrary ? RESOURCE_CLASSES[symbol.name] : undefined;
 }

@@ -1,11 +1,7 @@
 import { expect } from "chai";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import {
-  findResources,
-  isLibraryFile,
-  type DiscoveredResource,
-} from "../src/discover";
+import { findResources, type DiscoveredResource } from "../src/discover";
 import { GeneratorError } from "../src/errors";
 import { generateModels } from "../src/generate";
 import { LIB_ENTRY, tsconfig, withTempDir } from "./helpers/fixtures";
@@ -232,75 +228,145 @@ export const ghost = new OlapTable<{ id: string }>("ghost");
   });
 });
 
-describe("the library's own files", function () {
-  describe("isLibraryFile", function () {
-    it("recognizes the published package", function () {
-      expect(
-        isLibraryFile("/x/node_modules/@typed-clickhouse/core/dist/index.d.ts"),
-      ).to.equal(true);
-    });
+describe("which files are the library's", function () {
+  // The library is where `@typed-clickhouse/core` resolves in the program: the
+  // package root of that file. What a path is called decides nothing, so a
+  // project may have a `packages/lib/src` of its own.
 
-    it("recognizes the workspace's source and build", function () {
-      expect(isLibraryFile("/x/packages/lib/src/index.ts")).to.equal(true);
-      expect(isLibraryFile("/x/packages/lib/dist/index.d.ts")).to.equal(true);
-    });
-
-    it("does not match the retired @514labs path, or a project's own file", function () {
-      expect(
-        isLibraryFile("/x/node_modules/@514labs/moose-lib/dist/index.d.ts"),
-      ).to.equal(false);
-      expect(isLibraryFile("/x/app/models.ts")).to.equal(false);
-    });
-  });
-
-  // The library compiled from source holds `new OlapTable<T>(...)` calls of
-  // its own, whose names are not literals. They are not the project's
-  // resources: reporting them fails every run, or fills the generated file
-  // with entries nobody wrote.
-  it("are never read for resources, though the project's tsconfig maps the package to them", function () {
-    const library = `export class OlapTable<T> {
+  /** A stand-in for the library's source: a class that constructs itself. */
+  const FAKE_LIB = `export class OlapTable<T> {
   constructor(readonly name: string, readonly config?: object) {}
   static copyOf<T>(name: string): OlapTable<T> {
     return new OlapTable<T>(name);
   }
 }
 `;
-    const source = `import { OlapTable } from "@typed-clickhouse/core";
+  /** A user file with one resource, whose key is `events`. */
+  const EVENTS = `import { OlapTable } from "@typed-clickhouse/core";
 export interface EventRow { id: string }
 export const events = new OlapTable<EventRow>("events");
 `;
-    const resources = withTempProject(
-      {
-        "tsconfig.json": tsconfig({
-          paths: { "@typed-clickhouse/core": ["./packages/lib/src/index.ts"] },
-        }),
-        "packages/lib/src/index.ts": library,
-        "app/models.ts": source,
-      },
-      (project) => {
-        // The library file is in the program: only the skip keeps it out.
+
+  /** What `findResources` reports in a temp project made of `files`. */
+  const resources = (
+    files: Readonly<Record<string, string>>,
+    inProgram: string | undefined,
+  ): { key: string; file: string }[] =>
+    withTempProject(files, (project) => {
+      // A file that must be in the program for the test to mean anything.
+      if (inProgram !== undefined) {
         expect(
           project.program
             .getSourceFileNames()
-            .some((file) => file.endsWith("packages/lib/src/index.ts")),
+            .some((file) => file.endsWith(inProgram)),
+          `${inProgram} is in the program`,
         ).to.equal(true);
-        return findResources(project);
-      },
-    );
-    expect(resources.map((r) => r.key)).to.deep.equal(["events"]);
+      }
+      return findResources(project).map((r) => ({
+        key: r.key,
+        file: r.location.file,
+      }));
+    });
+
+  const events = [{ key: "events", file: "app/models.ts" }];
+
+  // The library compiled from source holds `new OlapTable<T>(...)` calls of
+  // its own, whose names are not literals. They are not the project's
+  // resources: reporting them fails every run, or fills the generated file
+  // with entries nobody wrote.
+  it("skips the package a tsconfig `paths` entry maps to its source", function () {
+    expect(
+      resources(
+        {
+          "tsconfig.json": tsconfig({
+            paths: {
+              "@typed-clickhouse/core": ["./packages/lib/src/index.ts"],
+            },
+          }),
+          "packages/lib/package.json": '{ "name": "fake-lib" }',
+          "packages/lib/src/index.ts": FAKE_LIB,
+          "app/models.ts": EVENTS,
+        },
+        "packages/lib/src/index.ts",
+      ),
+    ).to.deep.equal(events);
   });
 
-  it("are skipped in lib's own source as well, which holds such a call", function () {
+  it("skips lib's real source, which holds such a call", function () {
     // OlapTable.forMaterializedViewTarget is `new OlapTable<T>(name, ...)`.
     const olapTable = path.resolve(LIB_ENTRY, "../dmv2/sdk/olapTable.ts");
     expect(fs.readFileSync(olapTable, "utf8")).to.include("new OlapTable<T>(");
-    const source = `${IMPORTS}
-export interface EventRow { id: string }
-export const events = new OlapTable<EventRow>("events", {}, models.events);
+    expect(
+      resources(
+        { "tsconfig.json": tsconfig(), "app/models.ts": EVENTS },
+        "dmv2/sdk/olapTable.ts",
+      ),
+    ).to.deep.equal(events);
+  });
+
+  it("skips a package with no package.json of its own by its directory, not the project's", function () {
+    // The nearest package.json above `vendor/tch` is the project's.
+    expect(
+      resources(
+        {
+          "tsconfig.json": tsconfig({
+            paths: { "@typed-clickhouse/core": ["./vendor/tch/index.ts"] },
+          }),
+          "package.json": '{ "name": "app" }',
+          "vendor/tch/index.ts": FAKE_LIB,
+          "app/models.ts": EVENTS,
+        },
+        "vendor/tch/index.ts",
+      ),
+    ).to.deep.equal(events);
+  });
+
+  it("finds a user's resources in a packages/lib/src of the project's own, with the package installed", function () {
+    expect(
+      resources(
+        {
+          "tsconfig.json": tsconfig({ paths: {} }),
+          "node_modules/@typed-clickhouse/core/package.json":
+            '{ "name": "@typed-clickhouse/core", "types": "./index.d.ts" }',
+          "node_modules/@typed-clickhouse/core/index.d.ts": `export declare class OlapTable<T> {
+  constructor(name: string, config?: object);
+}
+`,
+          "packages/lib/src/models.ts": EVENTS,
+        },
+        undefined,
+      ),
+    ).to.deep.equal([{ key: "events", file: "packages/lib/src/models.ts" }]);
+  });
+
+  it("finds a user's resources in a packages/lib/src of the project's own, with the package mapped to lib's source", function () {
+    expect(
+      resources(
+        { "tsconfig.json": tsconfig(), "packages/lib/src/models.ts": EVENTS },
+        "dmv2/sdk/olapTable.ts",
+      ),
+    ).to.deep.equal([{ key: "events", file: "packages/lib/src/models.ts" }]);
+  });
+
+  it("does not take a look-alike OlapTable under the project's packages/lib/src for the library's", function () {
+    const lookAlike = `export class OlapTable<T> {
+  constructor(readonly name: string, readonly row?: T) {}
+}
 `;
-    expect(found({ "app/models.ts": source }).map((r) => r.key)).to.deep.equal([
-      "events",
-    ]);
+    const source = `import { OlapTable } from "../packages/lib/src/lookalike";
+export const shadow = new OlapTable<{ id: string }>("shadow");
+`;
+    expect(
+      resources(
+        {
+          "tsconfig.json": tsconfig(),
+          "packages/lib/src/lookalike.ts": lookAlike,
+          "app/shadow.ts": source,
+          "app/models.ts": EVENTS,
+        },
+        "packages/lib/src/lookalike.ts",
+      ),
+    ).to.deep.equal(events);
   });
 });
 
