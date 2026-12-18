@@ -136,9 +136,11 @@ resource is given another key's entry:
 app/index.ts:12: OlapTable "events" was given models["audit"]. Pass models["events"].
 ```
 
-The type checker catches a missing or wrong entry too. For code that skips it
-(plain JavaScript, a cast), the same checks run when the table or view is
-constructed, and it throws a `GeneratedMetadataError`:
+The type checker catches a missing entry too, but a wrong one only when the
+two row types differ: `models.audit` passed to a table of the same row type
+type-checks. The generator catches that case, and for code that skips both
+(plain JavaScript, a cast, a stale file), the same checks run when the table or
+view is constructed, and it throws a `GeneratedMetadataError`:
 
 ```
 OlapTable "events" has no generated metadata. Run `typed-clickhouse generate models` and pass models["events"] as the last constructor argument.

@@ -164,6 +164,11 @@ argument too: pass `{}` if you had none.
 +);
 ```
 
+The import path is relative to the file that imports it: from
+`app/tables/events.ts`, import `../tch.generated`. In an ES module project
+(`"type": "module"`, `nodenext` resolution), end it in `.js`, as for any
+relative import there: `./tch.generated.js`.
+
 A `MaterializedView` takes the entry as its second argument, after the options
 object: `models.<materializedViewName>`.
 
@@ -219,10 +224,17 @@ npx typed-clickhouse generate models --check
 ```
 
 It writes nothing. It exits `0` when the file is up to date, `1` when it is
-missing or out of date, and `2` on an error. `plan` and `migrate` write the
-file themselves before they compile, and so does `build`, in the copy of the
-project it packages rather than in your tree. Plain `tsc` and your application
-do not, so this is the step that stops a stale file from shipping.
+missing or out of date, and `2` on an error. `plan`, `migrate` and `check`
+write the file themselves before they compile, and so does `build`, in the copy
+of the project it packages rather than in your tree. Plain `tsc` and your
+application do not, so this is the step that stops a stale file from shipping.
+
+Run it before `plan`, `migrate` or `check` in the same job: once one of them
+has rewritten the file, `--check` passes whatever was committed.
+
+A `~/.tch/config.toml` the CLI cannot read makes every command exit `1` before
+it starts, `--check` included, which reads as a stale file. Do not bake a
+broken one into a CI image.
 
 ### 9. Review the first plan before you migrate
 
@@ -321,7 +333,14 @@ own framework.
 - **Binaries.** `tch-tspc` is gone. `@typed-clickhouse/cli` ships `tch-build`,
   which generates and compiles, and `tch-generate`; `tch-runner` is unchanged.
 - **Validation.** Rows are validated as before. The runtime validators
-  reproduce typia 9.7.2's verdicts, and a parity suite pins that.
+  reproduce typia 9.7.2's verdicts, and a parity suite pins that. One
+  exception, the one place 0.4 is stricter: a row type that is a class has its
+  `private` and `protected` properties validated too, where typia skipped
+  them.
+- **`schema` and `allowExtraFields` are gone.** An `OlapTable`, a materialized
+  view's `targetTable` included, no longer has the `schema` field (the JSON
+  schema the plugin injected) nor `allowExtraFields`. Code that read them must
+  stop.
 
 ---
 
