@@ -342,6 +342,67 @@ describe("emitGeneratedFile", function () {
     }
   });
 
+  it("refuses a check that is not exactly one expression", function () {
+    // Each would close the generated `(input: any) => (...)` early, or
+    // follow it with code of its own.
+    for (const source of [
+      "$input > 0) || (globalThis.x = true",
+      "true)}]}; console.log(1); (",
+      "$input > 0; globalThis.x = 1",
+      "($input > 0",
+      "[$input]]",
+      "{$input",
+      "($input]",
+    ]) {
+      const entry: GeneratedEntry = {
+        ...table("events", undefined),
+        validation: {
+          kind: "string",
+          tags: [{ kind: "expression", source, expected: "string" }],
+        },
+      };
+      let error: unknown;
+      try {
+        emitGeneratedFile([entry], {
+          generatedFilePath: GENERATED,
+          esm: false,
+        });
+      } catch (e) {
+        error = e;
+      }
+      expect(error, source).to.be.instanceOf(GeneratorError);
+      const message = (error as GeneratorError).message;
+      expect(message, source).to.include('"events"');
+      expect(message, source).to.include(JSON.stringify(source));
+      expect(message, source).to.include("is not a single expression");
+    }
+  });
+
+  it("accepts a check whose brackets and semicolons are inside it", function () {
+    const sources = [
+      "$input.every((x) => { const y = x; return y > 0; })",
+      "[1, 2].includes($input) && ({ a: 1 }).a === 1",
+      "`${$input.map((x) => `{${x}}`)}`.length > 0",
+      "$input > 0, $input < 10",
+    ];
+    for (const source of sources) {
+      const entry: GeneratedEntry = {
+        ...table("events", undefined),
+        validation: {
+          kind: "string",
+          tags: [{ kind: "expression", source, expected: "string" }],
+        },
+      };
+      const output = emitGeneratedFile([entry], {
+        generatedFilePath: GENERATED,
+        esm: false,
+      });
+      expect(output, source).to.include(
+        `check: (input: any) => (${source.replaceAll("$input", "input")}),`,
+      );
+    }
+  });
+
   it("accepts $input next to regular expressions, templates and property names", function () {
     const sources = [
       "RegExp(/^a\\x24b$/).test($input)",

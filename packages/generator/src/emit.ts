@@ -326,14 +326,20 @@ export function checkExpressions(node: ValidationNode<ExpressionSource>): void {
  * The rename is made on tokens. It fails with an {@link UnsafeExpression}
  * when `$input` appears anywhere but as the identifier (inside a string, a
  * regular expression, a comment or a longer name), when the source reads a
- * variable named `input` (the parameter would capture it), or when the source
- * has a comment or a token the scanner does not know.
+ * variable named `input` (the parameter would capture it), when the source
+ * has a comment or a token the scanner does not know, or when it is not a
+ * single expression: a bracket closed that it did not open, or left open, or
+ * a `;` outside every bracket would end the function it is written into early,
+ * or run code after it.
  */
 export function checkFunction(source: string): string {
   const scanner = createScanner(false, undefined, source);
   const inputs: number[] = [];
-  // What each open `{` belongs to: a block or object, or a template's `${`.
-  const braces: ("brace" | "template")[] = [];
+  // The brackets open where the scanner is: `(`, `[`, `{`, and a template's
+  // `${`, which a `}` closes too.
+  const open: ("(" | "[" | "{" | "template")[] = [];
+  const notOneExpression = () =>
+    new UnsafeExpression(source, "is not a single expression");
   let previous: SyntaxKind | undefined;
   for (let token = scanner.scan(); token !== SyntaxKind.EndOfFile; ) {
     if (
@@ -357,14 +363,27 @@ export function checkFunction(source: string): string {
       token = scanner.reScanSlashToken();
     }
     if (token === SyntaxKind.TemplateHead) {
-      braces.push("template");
+      open.push("template");
+    } else if (token === SyntaxKind.OpenParenToken) {
+      open.push("(");
+    } else if (token === SyntaxKind.OpenBracketToken) {
+      open.push("[");
     } else if (token === SyntaxKind.OpenBraceToken) {
-      braces.push("brace");
+      open.push("{");
+    } else if (token === SyntaxKind.CloseParenToken) {
+      if (open.pop() !== "(") throw notOneExpression();
+    } else if (token === SyntaxKind.CloseBracketToken) {
+      if (open.pop() !== "[") throw notOneExpression();
     } else if (token === SyntaxKind.CloseBraceToken) {
-      if (braces.pop() === "template") {
+      const closed = open.pop();
+      if (closed === "template") {
         token = scanner.reScanTemplateToken(false);
-        if (token === SyntaxKind.TemplateMiddle) braces.push("template");
+        if (token === SyntaxKind.TemplateMiddle) open.push("template");
+      } else if (closed !== "{") {
+        throw notOneExpression();
       }
+    } else if (token === SyntaxKind.SemicolonToken && open.length === 0) {
+      throw notOneExpression();
     }
     if (token === SyntaxKind.Unknown || scanner.isUnterminated()) {
       throw new UnsafeExpression(source, "is not a complete expression");
@@ -387,6 +406,7 @@ export function checkFunction(source: string): string {
     previous = token;
     token = scanner.scan();
   }
+  if (open.length > 0) throw notOneExpression();
 
   for (
     let at = source.indexOf("$input");
