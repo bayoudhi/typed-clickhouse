@@ -37,11 +37,19 @@ point at different rows.
 
 Base commit `e40f3df8e8ba199ee184935218d6c87a6468556e` (the code state the
 verdicts came from: typia 9.7.2 through ts-patch 3.3.0 on TypeScript 5.9.3).
-The capture script, `capture-verdicts.ts`, lives in the commit that added this
-file. It cannot compile once the `OlapTable` constructors change, so a later
-commit deletes it.
 
-Command, run from `packages/lib` on that base commit:
+The capture script is not in the tree: it cannot compile once the `OlapTable`
+constructors take the generated entry, and it must never run again. It lives in
+commit `61ab816`, the commit that added it, which has the same plugin and typia
+state as the base commit. Find it with:
+
+```sh
+git log --diff-filter=A --format=%H -- packages/lib/tests/parity/capture-verdicts.ts
+git show 61ab816:packages/lib/tests/parity/capture-verdicts.ts
+```
+
+Command, run from `packages/lib` on that commit (or the base commit), with the
+plugin-based `ts-node-patch-for-mocha.mjs` that existed then:
 
 ```sh
 pnpm exec tsup --no-dts && \
@@ -50,7 +58,7 @@ pnpm exec tsup --no-dts && \
   tests/parity/capture-verdicts.ts
 ```
 
-The capture is deterministic: running it twice gives identical output. The
+The capture was deterministic: running it twice gave identical output. The
 committed JSON has been through prettier (the commit hook), which puts one
 verdict on each line, so compare parsed JSON, not bytes.
 
