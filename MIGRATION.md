@@ -51,8 +51,11 @@ Version mismatch: installed @typed-clickhouse/core is <core version>, but the CL
 The steps that follow need 0.4. A 0.3 CLI has no `generate models` command, and
 a 0.3 core does not take the `models` argument that step 6 adds.
 
-The CLI needs Node 20.16 or later, because the generator reads your types with
-TypeScript 7, which needs it. Core alone runs on Node 20. Raise the Node
+The CLI needs Node.js 20.19 or later on Node 20, or 22.12 or later. The
+generator reads your types with TypeScript 7, an ES module, and loads it from
+CommonJS, which older versions refuse (`ERR_REQUIRE_ESM`); on one of them
+every command stops with `typed-clickhouse needs Node.js 20.19 or later (or
+22.12 or later), found <version>`. Core alone runs on Node 20. Raise the Node
 version of your CI and deploy images to match.
 
 ### 2. Remove the plugin, ts-patch and typia
@@ -308,7 +311,8 @@ own framework.
   no longer falls back to an earlier compiled output, which was stale, so an
   error that used to hide behind it can show up now.
 - **Which TypeScript.** The generator always reads types with the TypeScript 7
-  that ships with `@typed-clickhouse/cli`, which needs Node 20.16 or later.
+  that ships with `@typed-clickhouse/cli`, which needs Node.js 20.19 or later
+  on Node 20, or 22.12 or later.
   `tch-build` compiles with your project's TypeScript (6.0 or later), or with
   the 7.1 that ships with the CLI when the project has none.
 - **Finding the library.** Only a file that imports `@typed-clickhouse/core`

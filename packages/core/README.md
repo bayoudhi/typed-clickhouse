@@ -24,7 +24,8 @@ npm install -D @typed-clickhouse/cli typescript
 ```
 
 The CLI carries the generator. Your project builds with plain `tsc`, version
-6.0 or later. The generator needs Node 20.16 or later.
+6.0 or later. The CLI needs Node.js 20.19 or later on Node 20, or 22.12 or
+later; this package alone runs on Node 20.
 
 ## Generating model metadata
 

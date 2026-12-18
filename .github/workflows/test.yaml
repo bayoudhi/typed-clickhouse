@@ -116,8 +116,10 @@ jobs:
       - name: "@typed-clickhouse/lib build (with declarations)"
         run: pnpm --filter @typed-clickhouse/lib build
 
-      # The generator reads model types through TypeScript 7's API, which
-      # needs Node 20.16 or later; this matrix runs it on every Node we support.
+      # The generator requires TypeScript 7's API, an ES module, from
+      # CommonJS, which needs Node 20.19 or later on 20 (22.12 on 22); this
+      # matrix runs it on the latest of every Node major we support, and the
+      # library job runs the bundle on 20.19.0 itself.
       - name: "@typed-clickhouse/generator typecheck"
         run: pnpm --filter @typed-clickhouse/generator typecheck
       - name: "@typed-clickhouse/generator tests"
@@ -188,3 +190,20 @@ jobs:
 
       - name: "@typed-clickhouse/cli wrapper tests"
         run: pnpm --filter @typed-clickhouse/cli test
+
+      # The bundles require TypeScript 7, an ES module, from CommonJS, which
+      # Node does without a flag from 20.19 on Node 20. Run the golden gate,
+      # which ends with `tch-generate --check` on the file it generated, on
+      # exactly the lowest version the CLI accepts. Last, so every step above
+      # runs on Node 24.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.19.0"
+
+      - name: Golden-output equivalence on Node 20.19.0
+        run: |
+          node --version
+          ./tests/golden.test.sh
+        working-directory: ./packages/core
+        env:
+          PROJECT_TS: "6.0.3"

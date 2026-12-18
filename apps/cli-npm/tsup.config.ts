@@ -9,9 +9,10 @@ import { defineConfig } from "tsup";
  *   the generator and lib's code it needs, and require `typescript` (7.1, a
  *   dependency of this package) at run time.
  *
- * CommonJS, not ESM: each bin starts itself with `require.main === module`.
- * The bins are entries, not imports of an entry, so that check is true for
- * the file being run.
+ * Each program checks the Node.js version first. A bin requires the rest of
+ * its code with `require()` once the version passes, and esbuild bundles a
+ * module reached that way so that it runs, and requires `typescript`, only
+ * when that `require()` does.
  */
 export default defineConfig({
   entry: {

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { API, type Diagnostic } from "typescript/sync";
-import { main } from "../src/bin/tch-generate";
+import { main } from "../src/bin/tch-generate-main";
 import { GeneratorError } from "../src/errors";
 import { generateModels } from "../src/generate";
 import {

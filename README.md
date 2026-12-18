@@ -34,7 +34,8 @@ npm install @typed-clickhouse/core
 npm install -D @typed-clickhouse/cli typescript
 ```
 
-You need TypeScript 6.0 or later and Node 20.16 or later.
+You need TypeScript 6.0 or later, and for the CLI Node.js 20.19 or later on
+Node 20, or 22.12 or later.
 
 The CLI reads your model types and writes `app/tch.generated.ts`. That file is
 what turns `new OlapTable<Event>("events", {}, models.events)` into a real
