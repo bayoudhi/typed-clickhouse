@@ -1,0 +1,26 @@
+{
+  "name": "@typed-clickhouse/generator",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=20.16"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "test": "mocha --timeout 60000 --import=tsx 'tests/**/*.test.ts'",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@typed-clickhouse/lib": "workspace:*",
+    "typescript": "^7.1.2"
+  },
+  "devDependencies": {
+    "@types/chai": "^4.3.5",
+    "@types/mocha": "^10.0.1",
+    "@types/node": "20.12.13",
+    "chai": "^4.3.7",
+    "mocha": "^10.2.0",
+    "tsx": "^4.20.6"
+  }
+}

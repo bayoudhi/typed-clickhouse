@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node", "mocha"],
+    "paths": {
+      // The generator imports lib's model types (Column, DataType, ...) with
+      // `import type` only, so they never load at runtime. Resolving them from
+      // lib's source means the type check needs no built lib/dist.
+      "@typed-clickhouse/lib/*": ["../lib/src/*"]
+    }
+  },
+  "include": ["src", "tests"]
+}

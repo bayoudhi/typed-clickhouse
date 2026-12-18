@@ -1,0 +1,66 @@
+import type { Type } from "typescript/sync";
+
+// The errors the column reader throws. Ported from lib's
+// dataModels/dataModelTypes.ts; `UnknownType` now holds a TypeScript 7 `Type`.
+// The generator never imports lib's runtime code, so the others are carried
+// over unchanged rather than imported.
+
+export class UnknownType extends Error {
+  t: Type;
+  fieldName: string;
+  typeName: string;
+  constructor(t: Type, fieldName: string, typeName: string) {
+    super();
+    this.t = t;
+    this.fieldName = fieldName;
+    this.typeName = typeName;
+  }
+}
+
+export class NullType extends Error {
+  fieldName: string;
+  typeName: string;
+  constructor(fieldName: string, typeName: string) {
+    super();
+    this.fieldName = fieldName;
+    this.typeName = typeName;
+  }
+}
+
+export class UnsupportedEnum extends Error {
+  enumName: string;
+  constructor(enumName: string) {
+    super();
+    this.enumName = enumName;
+  }
+}
+
+export class UnsupportedFeature extends Error {
+  featureName: string;
+  constructor(featureName: string) {
+    super();
+    this.featureName = featureName;
+  }
+}
+
+export class IndexType extends Error {
+  typeName: string;
+  indexSignatures: string[];
+
+  constructor(typeName: string, indexSignatures: string[]) {
+    const explanation =
+      "Index signatures (e.g. [key: string]: value) are not supported in data models.";
+
+    const suggestion =
+      "Consider splitting this into separate types or using a single Record<K, V> type.";
+
+    const signatures = `Found index signatures: ${indexSignatures.join(", ")}`;
+
+    super(
+      `${explanation}\n\nType: ${typeName}\n\n${signatures}\n\nSuggestion: ${suggestion}`,
+    );
+
+    this.typeName = typeName;
+    this.indexSignatures = indexSignatures;
+  }
+}

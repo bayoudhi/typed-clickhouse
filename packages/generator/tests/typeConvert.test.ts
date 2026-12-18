@@ -1,0 +1,445 @@
+import { expect } from "chai";
+import * as path from "node:path";
+import { isInterfaceDeclaration } from "typescript/ast";
+import { toColumns } from "../src/columns/typeConvert";
+import { GeneratorError } from "../src/errors";
+import { withTempProject } from "./helpers/tempProject";
+
+const LIB_ENTRY = path.resolve(__dirname, "../../lib/src/browserCompatible.ts");
+
+function tsconfig(compilerOptions: Record<string, unknown>): string {
+  return JSON.stringify({
+    compilerOptions: {
+      target: "ES2022",
+      module: "CommonJS",
+      strict: true,
+      esModuleInterop: true,
+      skipLibCheck: true,
+      paths: { "@typed-clickhouse/core": [LIB_ENTRY] },
+      ...compilerOptions,
+    },
+  });
+}
+
+/** The columns of the `TestModel` interface declared in `source`. */
+function testModelColumns(
+  source: string,
+  compilerOptions: Record<string, unknown> = {},
+) {
+  return withTempProject(
+    { "model.ts": source, "tsconfig.json": tsconfig(compilerOptions) },
+    (project, root) => {
+      const sourceFile = project.program.getSourceFile(
+        path.join(root, "model.ts"),
+      );
+      if (sourceFile === undefined) throw new Error("model.ts not found");
+      const interfaceDecl = sourceFile.statements.find(
+        (s) => isInterfaceDeclaration(s) && s.name.text === "TestModel",
+      );
+      if (!interfaceDecl) throw new Error("TestModel interface not found");
+      const type = project.checker.getTypeAtLocation(interfaceDecl);
+      return toColumns(type, project.checker, { allowIndexSignatures: false });
+    },
+  );
+}
+
+describe("typeConvert mappings for helper types", function () {
+  it("marks DateTime64String fields with the stringDate annotation", function () {
+    // The CLI's live round-trip harness builds its date columns in this
+    // shape. If the plugin stops emitting it, update that fixture too.
+    const source = `
+      import { DateTime64String } from "@typed-clickhouse/core";
+
+      export interface TestModel {
+        recordedAt: DateTime64String<3>;
+      }
+    `;
+
+    const [recordedAt] = testModelColumns(source);
+
+    expect(recordedAt.data_type).to.equal("DateTime(3)");
+    expect(recordedAt.annotations).to.deep.include(["stringDate", true]);
+  });
+
+  it("maps DateTime, DateTime64, numeric aliases, Decimal and LowCardinality", function () {
+    const source = `
+      import { DateTime, DateTime64, Int8, UInt16, Float32, Float64, Decimal, LowCardinality } from "@typed-clickhouse/core";
+
+      export interface TestModel {
+        dt: DateTime;
+        dtMs: DateTime64<3>;
+        i8: Int8;
+        u16: UInt16;
+        f32: Float32;
+        f64: Float64;
+        price: Decimal<10, 2>;
+        status: string & LowCardinality;
+      }
+    `;
+
+    const columns = testModelColumns(source);
+    const byName: Record<string, any> = Object.fromEntries(
+      columns.map((c) => [c.name, c]),
+    );
+
+    expect(byName.dt.data_type).to.equal("DateTime");
+    expect(byName.dtMs.data_type).to.equal("DateTime(3)");
+
+    expect(byName.i8.data_type).to.equal("Int8");
+    expect(byName.u16.data_type).to.equal("UInt16");
+    expect(byName.f32.data_type).to.equal("Float32");
+    expect(byName.f64.data_type).to.equal("Float64");
+
+    expect(byName.price.data_type).to.equal("Decimal(10, 2)");
+
+    expect(byName.status.data_type).to.equal("String");
+    expect(byName.status.annotations).to.deep.include(["LowCardinality", true]);
+  });
+
+  it('maps Date & Aggregated<"argMax", [Date, Date]> to AggregateFunction(argMax, DateTime, DateTime)', () => {
+    const source = `
+      import { Aggregated } from "@typed-clickhouse/core";
+
+      export interface TestModel {
+        // return type is Date, but AggregateFunction argument types should be DateTime, DateTime
+        created: Date & Aggregated<"argMax", [Date, Date]>;
+      }
+    `;
+
+    const columns = testModelColumns(source);
+    expect(columns).to.have.length(1);
+    const col = columns[0];
+
+    // Column data type for Date should remain DateTime (framework default)
+    expect(col.data_type).to.equal("DateTime");
+
+    // Aggregation annotation should be present and use DateTime for arguments
+    const agg = col.annotations.find(([k]) => k === "aggregationFunction");
+    expect(agg).to.not.be.undefined;
+    const aggPayload = (agg as any)[1];
+
+    expect(aggPayload.functionName).to.equal("argMax");
+    expect(aggPayload.argumentTypes).to.deep.equal(["DateTime", "DateTime"]);
+  });
+
+  it('maps DateTime64<3> & Aggregated<"argMax", [DateTime64<3>, DateTime64<6>]> to preserve precision', () => {
+    const source = `
+      import { Aggregated, DateTime64 } from "@typed-clickhouse/core";
+
+      export interface TestModel {
+        // Test that DateTime64 with precision is preserved in aggregation arguments
+        created: DateTime64<3> & Aggregated<"argMax", [DateTime64<3>, DateTime64<6>]>;
+      }
+    `;
+
+    const columns = testModelColumns(source);
+    expect(columns).to.have.length(1);
+    const col = columns[0];
+
+    // Column data type should be DateTime(3) for DateTime64<3>
+    expect(col.data_type).to.equal("DateTime(3)");
+
+    // Aggregation annotation should preserve the DateTime64 precisions
+    const agg = col.annotations.find(([k]) => k === "aggregationFunction");
+    expect(agg).to.not.be.undefined;
+    const aggPayload = (agg as any)[1];
+
+    expect(aggPayload.functionName).to.equal("argMax");
+    expect(aggPayload.argumentTypes).to.deep.equal([
+      "DateTime(3)",
+      "DateTime(6)",
+    ]);
+  });
+
+  it('maps UInt64 & SimpleAggregated<"sum", UInt64> to SimpleAggregateFunction annotation', () => {
+    const source = `
+      import { SimpleAggregated, UInt64 } from "@typed-clickhouse/core";
+
+      export interface TestModel {
+        row_count: UInt64 & SimpleAggregated<"sum", UInt64>;
+      }
+    `;
+
+    const columns = testModelColumns(source);
+    expect(columns).to.have.length(1);
+    const col = columns[0];
+
+    expect(col.name).to.equal("row_count");
+    expect(col.data_type).to.equal("UInt64");
+
+    const simpleAgg = col.annotations.find(
+      ([k]) => k === "simpleAggregationFunction",
+    );
+    expect(simpleAgg).to.not.be.undefined;
+    const simpleAggPayload = (simpleAgg as any)[1];
+    expect(simpleAggPayload.functionName).to.equal("sum");
+    expect(simpleAggPayload.argumentType).to.equal("UInt64");
+  });
+
+  it("handles multiple SimpleAggregated fields with different functions", () => {
+    const source = `
+      import { SimpleAggregated, DateTime } from "@typed-clickhouse/core";
+
+      export interface TestModel {
+        row_count: number & SimpleAggregated<"sum", number>;
+        max_value: number & SimpleAggregated<"max", number>;
+        min_value: number & SimpleAggregated<"min", number>;
+        last_updated: Date & SimpleAggregated<"anyLast", Date>;
+      }
+    `;
+
+    const columns = testModelColumns(source);
+    expect(columns).to.have.length(4);
+
+    // Test sum
+    const sumCol = columns.find((c) => c.name === "row_count");
+    expect(sumCol).to.not.be.undefined;
+    const sumAgg = sumCol!.annotations.find(
+      ([k]) => k === "simpleAggregationFunction",
+    );
+    expect(sumAgg).to.not.be.undefined;
+    expect((sumAgg as any)[1].functionName).to.equal("sum");
+
+    // Test max
+    const maxCol = columns.find((c) => c.name === "max_value");
+    expect(maxCol).to.not.be.undefined;
+    const maxAgg = maxCol!.annotations.find(
+      ([k]) => k === "simpleAggregationFunction",
+    );
+    expect(maxAgg).to.not.be.undefined;
+    expect((maxAgg as any)[1].functionName).to.equal("max");
+
+    // Test min
+    const minCol = columns.find((c) => c.name === "min_value");
+    expect(minCol).to.not.be.undefined;
+    const minAgg = minCol!.annotations.find(
+      ([k]) => k === "simpleAggregationFunction",
+    );
+    expect(minAgg).to.not.be.undefined;
+    expect((minAgg as any)[1].functionName).to.equal("min");
+
+    // Test anyLast with Date -> DateTime conversion
+    const lastCol = columns.find((c) => c.name === "last_updated");
+    expect(lastCol).to.not.be.undefined;
+    expect(lastCol!.data_type).to.equal("DateTime");
+    const lastAgg = lastCol!.annotations.find(
+      ([k]) => k === "simpleAggregationFunction",
+    );
+    expect(lastAgg).to.not.be.undefined;
+    expect((lastAgg as any)[1].functionName).to.equal("anyLast");
+    expect((lastAgg as any)[1].argumentType).to.equal("DateTime");
+  });
+
+  it("maps FixedString with size parameter", function () {
+    const source = `
+      import { FixedString, Key, DateTime } from "@typed-clickhouse/core";
+
+      export interface TestModel {
+        id: Key<string>;
+        created_at: DateTime;
+        md5_hash: string & FixedString<16>;
+        sha256_hash: string & FixedString<32>;
+        ipv6_address: string & FixedString<16>;
+      }
+    `;
+
+    const columns = testModelColumns(source);
+    const byName = Object.fromEntries(columns.map((c) => [c.name, c]));
+
+    expect(byName.md5_hash.data_type).to.equal("FixedString(16)");
+    expect(byName.sha256_hash.data_type).to.equal("FixedString(32)");
+    expect(byName.ipv6_address.data_type).to.equal("FixedString(16)");
+
+    // Verify other fields still work
+    expect(byName.id.data_type).to.equal("String");
+    expect(byName.created_at.data_type).to.equal("DateTime");
+  });
+
+  it("maps Codec annotations for compression", function () {
+    const source = `
+        import { ClickHouseCodec } from "@typed-clickhouse/core";
+
+        export interface TestModel {
+          id: string;
+          log_blob: Record<string, any> & ClickHouseCodec<"ZSTD(3)">;
+          timestamp: Date & ClickHouseCodec<"Delta, LZ4">;
+          temperature: number & ClickHouseCodec<"Gorilla, ZSTD(3)">;
+          user_agent: string & ClickHouseCodec<"ZSTD(3)">;
+          tags: string[] & ClickHouseCodec<"ZSTD(1)">;
+          no_codec: string;
+        }
+      `;
+    const columns = testModelColumns(source);
+    const byName = Object.fromEntries(columns.map((c) => [c.name, c]));
+
+    expect(byName.id.codec).to.equal(null);
+    expect(byName.log_blob.codec).to.equal("ZSTD(3)");
+    expect(byName.timestamp.codec).to.equal("Delta, LZ4");
+    expect(byName.temperature.codec).to.equal("Gorilla, ZSTD(3)");
+    expect(byName.user_agent.codec).to.equal("ZSTD(3)");
+    expect(byName.tags.codec).to.equal("ZSTD(1)");
+    expect(byName.no_codec.codec).to.equal(null);
+  });
+
+  it("maps Materialized annotations for computed columns", function () {
+    const source = `
+        import { ClickHouseMaterialized, UInt64 } from "@typed-clickhouse/core";
+
+        export interface TestModel {
+          timestamp: Date;
+          userId: string;
+          eventDate: Date & ClickHouseMaterialized<"toDate(timestamp)">;
+          userHash: UInt64 & ClickHouseMaterialized<"cityHash64(userId)">;
+          no_materialized: string;
+        }
+      `;
+    const columns = testModelColumns(source);
+    const byName = Object.fromEntries(columns.map((c) => [c.name, c]));
+
+    expect(byName.timestamp.materialized).to.equal(null);
+    expect(byName.userId.materialized).to.equal(null);
+    expect(byName.eventDate.materialized).to.equal("toDate(timestamp)");
+    expect(byName.userHash.materialized).to.equal("cityHash64(userId)");
+    expect(byName.no_materialized.materialized).to.equal(null);
+  });
+
+  it("extracts TSDoc comments from interface properties", function () {
+    const source = `
+        export interface TestModel {
+          /** The unique identifier for the record */
+          id: string;
+
+          /** Unix timestamp when the event occurred */
+          timestamp: number;
+
+          /**
+           * Multi-line comment describing the status.
+           * Can be active, inactive, or pending.
+           */
+          status: string;
+
+          // Regular comment - should NOT be extracted
+          regularComment: string;
+
+          noComment: boolean;
+        }
+      `;
+    const columns = testModelColumns(source);
+    const byName = Object.fromEntries(columns.map((c) => [c.name, c]));
+
+    // TSDoc comments should be extracted
+    expect(byName.id.comment).to.equal("The unique identifier for the record");
+    expect(byName.timestamp.comment).to.equal(
+      "Unix timestamp when the event occurred",
+    );
+
+    // Multi-line TSDoc should be preserved
+    expect(byName.status.comment).to.include(
+      "Multi-line comment describing the status",
+    );
+    expect(byName.status.comment).to.include(
+      "Can be active, inactive, or pending",
+    );
+
+    // Regular // comments should NOT be extracted
+    expect(byName.regularComment.comment).to.equal(null);
+
+    // Fields without comments should have null
+    expect(byName.noComment.comment).to.equal(null);
+  });
+
+  it("extracts TSDoc comments with special characters", function () {
+    const source = `
+        export interface TestModel {
+          /** User's email address (must be valid) */
+          email: string;
+
+          /** Price in USD ($) */
+          price: number;
+
+          /** Contains "quoted" text */
+          quoted: string;
+
+          /** SQL expression: SELECT * FROM users WHERE id = 1 */
+          sqlExample: string;
+        }
+      `;
+    const columns = testModelColumns(source);
+    const byName = Object.fromEntries(columns.map((c) => [c.name, c]));
+
+    expect(byName.email.comment).to.equal(
+      "User's email address (must be valid)",
+    );
+    expect(byName.price.comment).to.equal("Price in USD ($)");
+    expect(byName.quoted.comment).to.equal('Contains "quoted" text');
+    expect(byName.sqlExample.comment).to.equal(
+      "SQL expression: SELECT * FROM users WHERE id = 1",
+    );
+  });
+
+  it("extracts TSDoc comments alongside other column metadata", function () {
+    const source = `
+        import { Key, DateTime, ClickHouseDefault, ClickHouseCodec } from "@typed-clickhouse/core";
+
+        export interface TestModel {
+          /** Primary identifier for the record */
+          id: Key<string>;
+
+          /** When the record was created */
+          createdAt: DateTime & ClickHouseDefault<"now()">;
+
+          /** Compressed payload data */
+          payload: string & ClickHouseCodec<"ZSTD(3)">;
+        }
+      `;
+    const columns = testModelColumns(source);
+    const byName = Object.fromEntries(columns.map((c) => [c.name, c]));
+
+    // Comments should be extracted alongside other metadata
+    expect(byName.id.comment).to.equal("Primary identifier for the record");
+    expect(byName.id.primary_key).to.equal(true);
+
+    expect(byName.createdAt.comment).to.equal("When the record was created");
+    expect(byName.createdAt.default).to.equal("now()");
+
+    expect(byName.payload.comment).to.equal("Compressed payload data");
+    expect(byName.payload.codec).to.equal("ZSTD(3)");
+  });
+});
+
+describe("openProject", function () {
+  it('opens a project whose tsconfig sets "moduleResolution": "node"', function () {
+    // TypeScript 7.1 removed node10 resolution (TS5108). The generator
+    // overrides resolution in memory, so such a project still opens and its
+    // imports still resolve.
+    const source = `
+      import { Int8 } from "@typed-clickhouse/core";
+
+      export interface TestModel {
+        small: Int8;
+      }
+    `;
+
+    const columns = testModelColumns(source, { moduleResolution: "node" });
+
+    expect(columns.map((c) => [c.name, c.data_type])).to.deep.equal([
+      ["small", "Int8"],
+    ]);
+  });
+
+  it("fails with a GeneratorError naming any other option TypeScript 7 removed", function () {
+    const open = () =>
+      withTempProject(
+        {
+          "model.ts": "export interface TestModel { id: string }",
+          "tsconfig.json": tsconfig({ baseUrl: "." }),
+        },
+        () => undefined,
+      );
+
+    expect(open)
+      .to.throw(GeneratorError)
+      .with.property("message")
+      .that.matches(/TS5102: Option 'baseUrl' has been removed/);
+  });
+});

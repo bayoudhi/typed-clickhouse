@@ -110,6 +110,13 @@ jobs:
       - name: "@typed-clickhouse/lib tests"
         run: pnpm --filter @typed-clickhouse/lib test
 
+      # The generator reads model types through TypeScript 7's API, which
+      # needs Node 20.16 or later; this matrix runs it on every Node we support.
+      - name: "@typed-clickhouse/generator typecheck"
+        run: pnpm --filter @typed-clickhouse/generator typecheck
+      - name: "@typed-clickhouse/generator tests"
+        run: pnpm --filter @typed-clickhouse/generator test
+
   library:
     name: "@typed-clickhouse/core"
     runs-on: ubuntu-latest
