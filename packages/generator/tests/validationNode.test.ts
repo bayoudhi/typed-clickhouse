@@ -1,8 +1,10 @@
 import { expect } from "chai";
 import * as path from "node:path";
 import { isInterfaceDeclaration } from "typescript/ast";
+import { compileValidators } from "../../lib/src/validation";
 import { GeneratorError, type SourceLocation } from "../src/errors";
 import { toValidationNode } from "../src/validation/toValidationNode";
+import { toRuntimeNode } from "./helpers/runtimeNode";
 import { withTempProject } from "./helpers/tempProject";
 
 const LIB_ENTRY = path.resolve(__dirname, "../../lib/src/browserCompatible.ts");
@@ -58,6 +60,12 @@ function onlyPropertyNode(source: string) {
   if (node.kind !== "object") throw new Error(`object expected: ${node.kind}`);
   expect(node.properties).to.have.length(1);
   return node.properties[0].node;
+}
+
+/** Whether `TestModel`'s tree, run through lib's runtime, accepts `row`. */
+function accepts(source: string): (row: unknown) => boolean {
+  const { is } = compileValidators(toRuntimeNode(testModelNode(source)));
+  return (row) => is(row);
 }
 
 /** The GeneratorError `fn` throws. */
@@ -309,21 +317,273 @@ describe("toValidationNode tags", function () {
   });
 });
 
-// A type the tree cannot check fails the walk: it never becomes a node that
-// accepts everything, which would let through rows typia rejected.
-describe("toValidationNode refusals", function () {
-  it("refuses a type the tree has no node for", function () {
-    const error = generatorError(() =>
-      testModelNode(`
+// Shapes typia 9 (0.3.2) accepted. Each verdict below is what its `is<T>`
+// said about the same value; the tree must say the same.
+describe("toValidationNode shapes typia accepted", function () {
+  describe("template literal types", function () {
+    it("checks a template literal with typia's regular expression", function () {
+      const source = `
         export interface TestModel {
           id: \`evt_\${string}\`;
         }
-      `),
-    );
+      `;
 
-    expect(error.message).to.equal("unsupported type `evt_${string}` on id");
+      expect(onlyPropertyNode(source)).to.deep.equal({
+        kind: "string",
+        tags: [
+          {
+            kind: "expression",
+            source: "RegExp(/^evt_(.*)/).test($input)",
+            expected: "`evt_${string}`",
+          },
+        ],
+      });
+      const is = accepts(source);
+      expect(is({ id: "evt_" })).to.equal(true);
+      expect(is({ id: "evt_42" })).to.equal(true);
+      expect(is({ id: "xevt_42" })).to.equal(false);
+      expect(is({ id: "a\nevt_42" })).to.equal(false);
+      expect(is({ id: 42 })).to.equal(false);
+    });
+
+    it("anchors only the ends a template fixes, and matches numbers", function () {
+      const is = accepts(`
+        export interface TestModel {
+          suffix: \`\${string}_end\`;
+          num: \`n\${number}x\${bigint}\`;
+          whole: \`\${number}\`;
+        }
+      `);
+      const row = { suffix: "a_end", num: "n1x2", whole: "12" };
+
+      expect(is(row)).to.equal(true);
+      expect(is({ ...row, suffix: "_end" })).to.equal(true);
+      // No ^: typia's (.*) stops at a line break, and the match starts after it.
+      expect(is({ ...row, suffix: "x\ny_end" })).to.equal(true);
+      expect(is({ ...row, suffix: "a_endx" })).to.equal(false);
+      expect(is({ ...row, num: "n-1.5e3x7" })).to.equal(true);
+      expect(is({ ...row, num: "n1x" })).to.equal(false);
+      expect(is({ ...row, num: "n1x2y" })).to.equal(false);
+      expect(is({ ...row, whole: "1e5" })).to.equal(true);
+      expect(is({ ...row, whole: "x1" })).to.equal(false);
+      expect(is({ ...row, whole: "" })).to.equal(false);
+    });
+
+    it("matches a template's text literally, $input and regex characters included", function () {
+      const is = accepts(`
+        export interface TestModel {
+          path: \`a.b/\${string}\`;
+          dollar: \`$input\${string}\`;
+        }
+      `);
+      const row = { path: "a.b/1", dollar: "$input1" };
+
+      expect(is(row)).to.equal(true);
+      expect(is({ ...row, path: "a.b/" })).to.equal(true);
+      expect(is({ ...row, path: "aXb/1" })).to.equal(false);
+      expect(is({ ...row, dollar: "input1" })).to.equal(false);
+      expect(is({ ...row, dollar: "$inpu" })).to.equal(false);
+    });
+
+    it("accepts any string for Uppercase<string>, in a template or alone", function () {
+      const is = accepts(`
+        export interface TestModel {
+          code: Uppercase<string>;
+          prefixed: \`x_\${Uppercase<string>}\`;
+        }
+      `);
+
+      expect(is({ code: "abc", prefixed: "x_abc" })).to.equal(true);
+      expect(is({ code: 1, prefixed: "x_abc" })).to.equal(false);
+      expect(is({ code: "abc", prefixed: "y_ABC" })).to.equal(false);
+    });
+
+    it("ignores tags on a template literal, as typia did", function () {
+      const is = accepts(`
+        ${TAG_BASE}
+        type MinLength10 = TagBase<{
+          target: "string";
+          kind: "minLength";
+          value: 10;
+          validate: "10 <= $input.length";
+        }>;
+
+        export interface TestModel {
+          id: \`evt_\${string}\` & MinLength10;
+        }
+      `);
+
+      expect(is({ id: "evt_" })).to.equal(true);
+      expect(is({ id: "evt" })).to.equal(false);
+    });
   });
 
+  describe("functions and methods", function () {
+    it("accepts any value, or none, for a function-typed property", function () {
+      const source = `
+        export interface TestModel {
+          id: string;
+          cb: () => void;
+        }
+      `;
+      const node = testModelNode(source);
+      const is = accepts(source);
+
+      expect(node.kind === "object" && node.properties[1]).to.deep.equal({
+        name: "cb",
+        optional: false,
+        node: { kind: "any" },
+      });
+      expect(is({ id: "a", cb: () => undefined })).to.equal(true);
+      expect(is({ id: "a", cb: 1 })).to.equal(true);
+      expect(is({ id: "a", cb: null })).to.equal(true);
+      expect(is({ id: "a" })).to.equal(true);
+      expect(is({ id: 1 })).to.equal(false);
+    });
+
+    it("lets an array through an object whose only property is a function", function () {
+      const is = accepts(`
+        export interface TestModel {
+          cb: () => void;
+        }
+      `);
+
+      expect(is([])).to.equal(true);
+      expect(is({})).to.equal(true);
+      expect(is(null)).to.equal(false);
+    });
+
+    it("reads a function with null or undefined as typia did", function () {
+      const withNull = accepts(`
+        export interface TestModel {
+          cb: (() => void) | null;
+        }
+      `);
+      const withUndefined = accepts(`
+        export interface TestModel {
+          cb: (() => void) | undefined;
+        }
+      `);
+
+      expect(withNull([])).to.equal(true);
+      expect(withNull({ cb: 1 })).to.equal(true);
+      expect(withUndefined([])).to.equal(false);
+      expect(withUndefined({ cb: 1 })).to.equal(true);
+      expect(withUndefined({})).to.equal(true);
+    });
+
+    it("skips methods and accessors", function () {
+      const source = `
+        export interface TestModel {
+          id: string;
+          toText(): string;
+          get size(): number;
+        }
+      `;
+      const node = testModelNode(source);
+      const is = accepts(source);
+
+      expect(
+        node.kind === "object" && node.properties.map((p) => p.name),
+      ).to.deep.equal(["id"]);
+      expect(is({ id: "a", toText: 1, size: "big" })).to.equal(true);
+      expect(is({ id: 1 })).to.equal(false);
+    });
+
+    it("rejects an array for an object that has only methods", function () {
+      const is = accepts(`
+        export interface TestModel {
+          toText(): string;
+        }
+      `);
+
+      expect(is({})).to.equal(true);
+      expect(is({ toText: 1 })).to.equal(true);
+      expect(is([])).to.equal(false);
+    });
+  });
+
+  describe("optional tuple elements", function () {
+    it("accepts a tuple with or without its optional element", function () {
+      const is = accepts(`
+        export interface TestModel {
+          pair: [number, number?];
+        }
+      `);
+
+      expect(is({ pair: [1] })).to.equal(true);
+      expect(is({ pair: [1, 2] })).to.equal(true);
+      expect(is({ pair: [1, undefined] })).to.equal(true);
+      expect(is({ pair: [1, null] })).to.equal(false);
+      expect(is({ pair: [1, "x"] })).to.equal(false);
+      expect(is({ pair: [] })).to.equal(false);
+      expect(is({ pair: [1, 2, 3] })).to.equal(false);
+    });
+
+    it("accepts every length from the required elements to all of them", function () {
+      const is = accepts(`
+        export interface TestModel {
+          triple: [number, string?, boolean?];
+        }
+      `);
+
+      expect(is({ triple: [1] })).to.equal(true);
+      expect(is({ triple: [1, "a"] })).to.equal(true);
+      expect(is({ triple: [1, "a", true] })).to.equal(true);
+      expect(is({ triple: [1, undefined, true] })).to.equal(true);
+      expect(is({ triple: [1, "a", true, 1] })).to.equal(false);
+    });
+
+    it("checks optional elements before a rest element", function () {
+      const is = accepts(`
+        export interface TestModel {
+          list: [number, string?, ...boolean[]];
+        }
+      `);
+
+      expect(is({ list: [1] })).to.equal(true);
+      expect(is({ list: [1, undefined, true, false] })).to.equal(true);
+      expect(is({ list: [1, "a", 1] })).to.equal(false);
+      expect(is({ list: [1, null] })).to.equal(false);
+      expect(is({ list: [] })).to.equal(false);
+    });
+  });
+
+  describe("@internal properties", function () {
+    it("skips a property tagged @internal", function () {
+      const source = `
+        export interface TestModel {
+          id: string;
+          /** @internal */
+          secret: number;
+        }
+      `;
+      const node = testModelNode(source);
+
+      expect(
+        node.kind === "object" && node.properties.map((p) => p.name),
+      ).to.deep.equal(["id"]);
+      expect(accepts(source)({ id: "a", secret: "x" })).to.equal(true);
+    });
+
+    it("keeps a property whose @internal comment TypeScript does not attach to it", function () {
+      // A comment after another member on the same line documents nothing:
+      // TypeScript gives \`secret\` no tags, so typia validated it.
+      const is = accepts(`
+        export interface TestModel {
+          id: string; /** @internal */ secret: number;
+        }
+      `);
+
+      expect(is({ id: "a", secret: 1 })).to.equal(true);
+      expect(is({ id: "a", secret: "x" })).to.equal(false);
+    });
+  });
+});
+
+// A type the tree cannot check fails the walk: it never becomes a node that
+// accepts everything, which would let through rows typia rejected.
+describe("toValidationNode refusals", function () {
   it("refuses a recursive type", function () {
     const error = generatorError(() =>
       testModelNode(`
@@ -335,7 +595,7 @@ describe("toValidationNode refusals", function () {
     );
 
     expect(error.message).to.equal(
-      "recursive type TestModel on children[] is not supported",
+      "recursive type TestModel on children[] is not supported by typed-clickhouse generate yet",
     );
   });
 
@@ -351,22 +611,103 @@ describe("toValidationNode refusals", function () {
     );
 
     expect(error.message).to.equal(
-      "recursive type Tree[] on value[] is not supported",
+      "recursive type Tree[] on value[] is not supported by typed-clickhouse generate yet",
     );
   });
 
-  it("refuses a tuple with an optional element", function () {
+  it("refuses a recursive type inside a JSON column", function () {
     const error = generatorError(() =>
       testModelNode(`
+        type Json = { _clickhouse_mapped_type?: "JSON" };
+        interface TreeNode {
+          name: string;
+          children: TreeNode[];
+        }
+
         export interface TestModel {
-          pair: [number, string?];
+          id: string;
+          payload: TreeNode & Json;
         }
       `),
     );
 
     expect(error.message).to.equal(
-      "unsupported tuple [number, (string | undefined)?] on pair",
+      "recursive type TreeNode[] on payload.children[].children is not supported by typed-clickhouse generate yet",
     );
+  });
+
+  for (const [declared, key] of [
+    ["Record<number, string>", "number"],
+    ["{ [k: number]: number }", "number"],
+    ["Record<`a_${string}`, number>", "`a_${string}`"],
+  ] as const) {
+    it(`refuses the index signature of ${declared}`, function () {
+      const error = generatorError(() =>
+        testModelNode(`
+          export interface TestModel {
+            m: ${declared};
+          }
+        `),
+      );
+
+      expect(error.message).to.equal(
+        `index signature [key: ${key}] on m is not supported by typed-clickhouse generate yet`,
+      );
+    });
+  }
+
+  it("refuses more than one index signature", function () {
+    const error = generatorError(() =>
+      testModelNode(`
+        export interface TestModel {
+          m: { [k: string]: number; [k: number]: number };
+        }
+      `),
+    );
+
+    expect(error.message).to.equal(
+      "index signatures [key: string], [key: number] on m are not supported by typed-clickhouse generate yet",
+    );
+  });
+
+  it("refuses a function in a union with other types", function () {
+    const error = generatorError(() =>
+      testModelNode(`
+        export interface TestModel {
+          cb: (() => void) | string;
+        }
+      `),
+    );
+
+    expect(error.message).to.equal(
+      "union of a function and other types string | (() => void) on cb is not supported by typed-clickhouse generate yet",
+    );
+  });
+
+  it("refuses a template literal with a hole typia had no pattern for", function () {
+    const error = generatorError(() =>
+      testModelNode(`
+        export interface TestModel {
+          id: \`a\${any}\`;
+        }
+      `),
+    );
+
+    expect(error.message).to.equal(
+      "template literal type `a${any}` on id is not supported by typed-clickhouse generate yet",
+    );
+  });
+
+  it("still refuses a Map, whose methods are skipped", function () {
+    const error = generatorError(() =>
+      testModelNode(`
+        export interface TestModel {
+          m: Map<string, number>;
+        }
+      `),
+    );
+
+    expect(error.message).to.equal("unsupported type Map<string, number> on m");
   });
 
   it("refuses an index signature whose value type does not resolve", function () {

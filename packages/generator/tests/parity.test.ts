@@ -8,15 +8,14 @@ import { isInterfaceDeclaration } from "typescript/ast";
 import {
   compileValidators,
   toInsertableNode,
-  type ExpressionCheck,
   type ExpressionSource,
-  type TagCheck,
   type ValidationNode,
 } from "../../lib/src/validation";
 import type { Column } from "@typed-clickhouse/lib/dataModels/dataModelTypes";
 import { PARITY_ROWS } from "../../lib/tests/parity/rows";
 import { toColumns } from "../src/columns/typeConvert";
 import { toValidationNode } from "../src/validation/toValidationNode";
+import { toRuntimeNode } from "./helpers/runtimeNode";
 import { withTempProject } from "./helpers/tempProject";
 
 // What typia 0.3.2's validators said about every row of the parity corpus
@@ -35,55 +34,6 @@ interface Verdicts {
 const VERDICTS: Readonly<Record<string, Verdicts>> = JSON.parse(
   fs.readFileSync(path.join(PARITY_DIR, "verdicts-0.3.2.json"), "utf8"),
 );
-
-/**
- * The tree the runtime takes: each expression's source turned into the
- * function the generated file would write out for it.
- */
-function toRuntimeNode(node: ValidationNode<ExpressionSource>): ValidationNode {
-  const tag = (check: TagCheck<ExpressionSource>): TagCheck<ExpressionCheck> =>
-    check.kind === "internal" ?
-      check
-    : {
-        ...check,
-        check: new Function(
-          "input",
-          "return " + check.source.replaceAll("$input", "input"),
-        ) as (input: any) => boolean,
-      };
-  switch (node.kind) {
-    case "string":
-    case "number":
-    case "bigint":
-    case "boolean":
-      return { kind: node.kind, tags: node.tags.map(tag) };
-    case "array":
-      return {
-        kind: "array",
-        element: toRuntimeNode(node.element),
-        tags: node.tags.map(tag),
-      };
-    case "tuple":
-      return {
-        kind: "tuple",
-        elements: node.elements.map(toRuntimeNode),
-        rest: node.rest === undefined ? undefined : toRuntimeNode(node.rest),
-      };
-    case "object":
-      return {
-        kind: "object",
-        properties: node.properties.map((property) => ({
-          ...property,
-          node: toRuntimeNode(property.node),
-        })),
-        index: node.index === undefined ? undefined : toRuntimeNode(node.index),
-      };
-    case "union":
-      return { kind: "union", members: node.members.map(toRuntimeNode) };
-    default:
-      return node;
-  }
-}
 
 /**
  * `fn`'s result, with console.log silenced while it runs. toColumns keeps
