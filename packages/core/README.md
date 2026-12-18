@@ -172,6 +172,17 @@ CLI runs: it writes the file, then compiles with your project's own TypeScript
 (6.0 or later), or with the TypeScript 7.1 that ships with the CLI when the
 project has none. The generator always reads types with that TypeScript 7.
 
+That TypeScript 7 also opens your `tsconfig.json`, and refuses one that sets an
+option it removed, even when your project compiles on 6.0 and
+`"ignoreDeprecations": "6.0"` hides the deprecation. `baseUrl`, `outFile` and
+`downlevelIteration` fail with TS5102; `"target": "ES5"`,
+`"esModuleInterop": false`, `"allowSyntheticDefaultImports": false` and
+`"alwaysStrict": false` with TS5108; `"module": "none"` with TS6046. Remove or
+change them (`paths` resolve relative to `tsconfig.json` without `baseUrl`).
+`"moduleResolution": "node"` is not one of them: `generate models` and
+`tch-build` set the module options themselves, though your own `tsc` on 7.1
+rejects it.
+
 ### Validation tags
 
 Fields can carry validation tags, imported as types from this package:

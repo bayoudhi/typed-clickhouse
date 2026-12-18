@@ -69,17 +69,52 @@ TypeScript 6.0 deprecates some options older projects set, such as
 `"moduleResolution": "node"`. `tsc` reports them as TS5107 and says how to fix
 each one.
 
-### 3. Generate the models
+### 3. Make tsconfig.json valid for TypeScript 7
+
+The generator reads your project with the TypeScript 7 that ships with the CLI,
+whichever TypeScript compiles it, and it refuses a `tsconfig.json` that sets an
+option TypeScript 7 removed. Your project may compile on TypeScript 6.0 and
+still stop `generate models`, `tch-build` and every command that loads your
+code with:
+
+```
+The project's tsconfig.json cannot be used with TypeScript 7:
+error TS5102: Option 'baseUrl' has been removed. Please remove it from your configuration.
+```
+
+`"ignoreDeprecations": "6.0"` silences TypeScript 6.0 only, so it does not
+help. Remove or change these options (each one checked against TypeScript
+7.1.2):
+
+| Option | TypeScript 7.1 says | Instead |
+| --- | --- | --- |
+| `baseUrl` | TS5102 | Remove it. `paths` resolve relative to `tsconfig.json` without it, and an import that only `baseUrl` resolved (`import "app/util"`) needs a `paths` entry such as `"app/*": ["./app/*"]` |
+| `outFile` | TS5102 | Remove it and compile to `outDir` |
+| `downlevelIteration` | TS5102 | Remove it |
+| `"target": "ES5"` | TS5108 | `ES2015` or later |
+| `"esModuleInterop": false` | TS5108 | Remove it: it is always on |
+| `"allowSyntheticDefaultImports": false` | TS5108 | Remove it: it is always on |
+| `"alwaysStrict": false` | TS5108 | Remove it: it is always on |
+| `"module": "none"` | TS6046 | `commonjs`, or another module kind TypeScript 7 lists |
+
+`"moduleResolution": "node"` (also `"node10"` and `"classic"`) and `"module":
+"amd"`, `"umd"` or `"system"` are not on this list: `generate models` and
+`tch-build` set both options themselves and accept a project that has them.
+Your own `tsc` on TypeScript 7.1 does not (TS5108), and on 6.0 it reports
+TS5107, so switch `moduleResolution` to `bundler` or `nodenext` when you move
+it.
+
+### 4. Generate the models
 
 ```bash
 npx typed-clickhouse generate models
 ```
 
 This writes `tch.generated.ts` to your source directory, `app/tch.generated.ts`
-by default. Commit it. You can run it before step 4: the generator finds your
+by default. Commit it. You can run it before step 5: the generator finds your
 tables and views even though they do not pass `models` yet.
 
-### 4. Pass each table and view its entry
+### 5. Pass each table and view its entry
 
 Add the entry as the last argument. An `OlapTable` now needs its config
 argument too: pass `{}` if you had none.
@@ -107,7 +142,7 @@ the same edit. Run `db pull` again, or edit them by hand. From 0.4 it writes
 "./tch.generated"` (`.js` at the end in an ES module project), and reminds you
 to run `generate models`.
 
-### 5. Import `tags` from core
+### 6. Import `tags` from core
 
 ```diff
 -import { tags } from "typia";
@@ -128,7 +163,7 @@ a tag whose check is an expression over `$input` is honoured. A tag that
 calls a typia helper that is not ported, such as `UniqueItems`, fails with
 `unsupported tag <kind> on <property>`.
 
-### 6. Check the file in CI
+### 7. Check the file in CI
 
 ```bash
 npx typed-clickhouse generate models --check
@@ -140,7 +175,7 @@ file themselves before they compile, and so does `build`, in the copy of the
 project it packages rather than in your tree. Plain `tsc` and your application
 do not, so this is the step that stops a stale file from shipping.
 
-### 7. Stop using `WebApp`
+### 8. Stop using `WebApp`
 
 `WebApp` is removed, with `getWebApp` and `getWebApps`. Serve HTTP with your
 own framework.
