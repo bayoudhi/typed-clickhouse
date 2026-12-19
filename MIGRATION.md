@@ -59,8 +59,9 @@ only code that read `columns` from the generated entry sees a difference.
 
 - **Every command that regenerates `tch.generated.ts` refuses a core of another
   version.** A file 0.4.1 writes needs 0.4.1 core, so the CLI compares the two
-  before it writes: in `generate models`, and in the build step that `plan`,
-  `migrate`, `dev`, `check` and `build` run first. It reads
+  before it writes: in `generate models`, and in the build step that every
+  command that loads your models runs first (`plan`, `migrate`, `check`, `ls`,
+  `peek` and `seed`, and `build`, which runs `check`). It reads
   `node_modules/@typed-clickhouse/core/package.json`, from the project
   directory up through its parents, and on a difference stops with the message
   from [step 1 of the 0.4 upgrade](#1-upgrade-the-packages-to-04); `generate

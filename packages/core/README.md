@@ -362,7 +362,7 @@ uses to run your compiled TypeScript models. The CLI package,
 | Binary | What it does |
 | --- | --- |
 | `tch-generate [--check]` | Writes `tch.generated.ts`, as `typed-clickhouse generate models` does, except that only the CLI checks first that the installed core is the CLI's version; run alone, `tch-generate` does not. Exits `0` when the file is written or up to date, `1` when `--check` finds it stale, `2` on an error |
-| `tch-build [outDir]` | Writes `tch.generated.ts`, then compiles the project (to `outDir`, else the `outDir` of `tsconfig.json`, else `.tch/compiled`). Exits `0` when it compiled, `1` when TypeScript reported errors, `2` on a generator error or an unsupported TypeScript |
+| `tch-build [outDir]` | Writes `tch.generated.ts`, then compiles the project (to `outDir`, else the `outDir` of `tsconfig.json`, else `.tch/compiled`). Only the CLI checks first that the installed core is the CLI's version; run alone, `tch-build` does not. Exits `0` when it compiled, `1` when TypeScript reported errors, `2` on a generator error or an unsupported TypeScript |
 
 `tch-build` stops with `typed-clickhouse 0.4.0 needs TypeScript 6.0 or later,
 found <version>` when your project's TypeScript is older than 6.0. A build that

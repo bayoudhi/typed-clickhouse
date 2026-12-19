@@ -236,11 +236,12 @@ the table has an ALIAS, MATERIALIZED or DEFAULT column. Otherwise core uses
   `check_core_version` in `apps/cli/src/framework/typescript/bin.rs`, with the
   message of the check `tch-runner` already runs (`check_library_version`).
   `generate models` (and `--check`) calls it, and so does the compile step
-  (`ensure_typescript_compiled`, which runs `tch-build`) behind `plan`,
-  `migrate`, `dev`, `check` and `build`. Without that second call, a 0.4.1 CLI
-  with a 0.4.0 core would rewrite the file and then fail to compile it
-  (`generatedChecks` is not exported by core), and the version message would
-  never show. A 0.4.1 file is never written for a 0.4.0 core.
+  (`ensure_typescript_compiled`, which runs `tch-build`) that every command
+  loading the user's models runs first: `plan`, `migrate`, `check`, `ls`,
+  `peek` and `seed`, and `build`, which runs `check`. Without that second
+  call, a 0.4.1 CLI with a 0.4.0 core would rewrite the file and then fail to
+  compile it (`generatedChecks` is not exported by core), and the version
+  message would never show. A 0.4.1 file is never written for a 0.4.0 core.
 - A development build of the CLI skips the check, as `tch-runner` does. The
   `tch-generate` and `tch-build` binaries alone, run without the CLI, do not
   check: only the Rust CLI does.
