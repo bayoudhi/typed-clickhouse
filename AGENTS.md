@@ -2,7 +2,7 @@
 
 Multi-language monorepo (Rust CLI + TypeScript library) using PNPM workspaces, Turbo Repo, and Cargo workspace.
 
-**CRITICAL**: Run `cargo build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`, `pnpm --filter @typed-clickhouse/lib test`, and the generator's tests (`pnpm --filter @typed-clickhouse/lib build && pnpm --filter @typed-clickhouse/generator test`) before committing. When changing the serverless library or the generator, verify the golden schema baseline still reproduces (see "Golden gate" under Testing Philosophy). Logs: `~/.tch/*-cli.log`. Always format the code.
+**CRITICAL**: Run `cargo build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`, `pnpm --filter @typed-clickhouse/lib test`, and the generator's tests (`pnpm --filter @typed-clickhouse/lib build && pnpm --filter @typed-clickhouse/core build && pnpm --filter @typed-clickhouse/generator test`) before committing. When changing the serverless library or the generator, verify the golden schema baseline still reproduces (see "Golden gate" under Testing Philosophy). Logs: `~/.tch/*-cli.log`. Always format the code.
 
 ## Build & Development Commands
 
@@ -24,7 +24,7 @@ Multi-language monorepo (Rust CLI + TypeScript library) using PNPM workspaces, T
 - **Test lib**: `cd packages/lib && pnpm test` (mocha, registered by `packages/lib/ts-node-register-for-mocha.mjs`; no compiler plugin is involved). One file: `pnpm exec mocha --timeout 15000 -r ./ts-node-register-for-mocha.mjs tests/<file>.test.ts`
 - **Typecheck**: `cd packages/lib && pnpm typecheck`
 - **Build serverless library**: `pnpm --filter @typed-clickhouse/core build`
-- **Test generator**: `pnpm --filter @typed-clickhouse/lib build && pnpm --filter @typed-clickhouse/generator test` (mocha). Build lib first, with declarations: lib's `test` runs `tsup --no-dts`, which wipes them, and the generator's end-to-end tests type-check a project against them.
+- **Test generator**: `pnpm --filter @typed-clickhouse/lib build && pnpm --filter @typed-clickhouse/core build && pnpm --filter @typed-clickhouse/generator test` (mocha). Build lib first, with declarations: lib's `test` runs `tsup --no-dts`, which wipes them, and the generator's end-to-end tests type-check a project against them. Then build core: the tests load generated files with core's built package, as a project does.
 - **Typecheck generator**: `pnpm --filter @typed-clickhouse/generator typecheck`
 - **Run the generator on a project**: build the bundles (`pnpm --filter @typed-clickhouse/lib exec tsup --no-dts && pnpm --filter @typed-clickhouse/cli build`), then `node apps/cli-npm/dist/tch-generate.js [--check]` or `tch-build.js` in the project directory. The same two files are the `tch-generate` and `tch-build` binaries of `@typed-clickhouse/cli`.
 

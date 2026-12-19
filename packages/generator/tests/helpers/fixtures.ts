@@ -90,28 +90,26 @@ export function writeFiles(
 }
 
 /**
- * What a generated file gets for `@typed-clickhouse/core` at run time: lib's
- * built CommonJS `serverless` entry, `dist/serverless.js`. Core re-exports
- * that entry and tsup builds both the same way, so this has core's exports
- * (all but core's own `configureClickHouse`), none of the lib exports core
- * leaves out, and the same `module.exports` shape: every export is a getter,
- * and one getter function (esbuild's `__copyProps`) serves all of them. A
- * generated file that read an export on every check would pay that getter on
- * every row, as it does in a project, and the benchmark would show it. A
- * getter written here would not: V8 optimises a lone getter away.
- *
- * It is loaded with `require`, as a project's `tsc` output loads core: an
- * `import` would hand over a copy of the exports made by the loader.
+ * What a generated file gets for `@typed-clickhouse/core` at run time: core's
+ * built CommonJS package, `dist/index.js`, loaded with `require` as a
+ * project's `tsc` output loads it (an `import` would hand over a copy of the
+ * exports made by the loader). So the file sees core's exports and no others,
+ * each one a getter, as tsup defines them. A generated file that read an
+ * export on every check pays that getter on every row here, as it does in a
+ * project, and the benchmark shows it. A getter written here, or lib's
+ * `serverless` entry, which core re-exports, did not show it: the benchmark
+ * ran the same through them before and after the checks were read once.
+ * Build lib, then core, before the tests.
  */
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const CORE_AT_RUNTIME: object = require("@typed-clickhouse/lib/serverless");
+const CORE_AT_RUNTIME: object = require("@typed-clickhouse/core");
 
 /**
  * The `models` object a generated file exports, evaluated: the file
  * transpiled to CommonJS by TypeScript 7 and run. Its only runtime import is
  * `@typed-clickhouse/core`, which is `core`: by default
- * {@link CORE_AT_RUNTIME}, lib's built `serverless` entry. Any other module
- * it required would fail.
+ * {@link CORE_AT_RUNTIME}, core's built package. Any other module it required
+ * would fail.
  */
 export function loadModels(
   source: string,

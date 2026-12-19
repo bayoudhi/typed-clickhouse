@@ -90,15 +90,15 @@ for core, so `generatedChecks` is a plain property there.
   sees the constant before its first use. `$tchChecks` joins `RESERVED_NAMES`,
   so a row type named `$tchChecks` is imported under an alias, as one named
   `generatedChecks` already is.
-- **Tests**: `loadModels` hands the generated file lib's built CommonJS
-  `serverless` entry as core, the entry core re-exports, so the file gets
-  core's exports and none of the lib exports core leaves out. It is loaded
-  with `require` as a project's `tsc` output loads core. tsup builds core
-  from lib the same way, so every export is a getter,
-  and one getter function (esbuild's `__copyProps`) serves them all. A getter
-  written in the test would not show the cost: V8 optimises a lone getter
-  away, and the benchmark ran the same through one before and after the
-  change. `loadModels` can also be handed a core of the test's own. A new test
+- **Tests**: `loadModels` hands the generated file core's built CommonJS
+  package, loaded with `require` as a project's `tsc` output loads it. The
+  file gets core's exports and no others, each a getter as tsup defines them.
+  Neither a getter written in the test nor lib's `serverless` entry (which
+  core re-exports, built the same way) showed the cost: the benchmark ran the
+  same through them before and after the change. Built core did, as lib's
+  main entry did, for reasons not pinned down. So the generator takes core as
+  a dev dependency, and CI builds core before the generator's tests.
+  `loadModels` can also be handed a core of the test's own. A new test
   loads a file whose check calls a format check, checks three rows, and
   expects `generatedChecks` to have been read once. The tests that pin the
   file's text change to the new line and call. `checks.test.ts`'s `load`

@@ -349,16 +349,20 @@ describe("emitGeneratedFile", function () {
     expect(t.is({ id: "x" })).to.equal(false);
   });
 
-  it("loads a generated file with core's exports only, not the lib exports core leaves out", function () {
-    // `getResourceClients` is in lib's main entry, not in the `serverless`
-    // entry core re-exports: a file that used it would fail in a project.
-    const { found } = loadModels(
+  it("loads a generated file with core's built package: its exports, and none of lib's it leaves out", function () {
+    // `configureClickHouse` is core's own; `getResourceClients` is lib's
+    // and core leaves it out, so a file that used it would fail in a project.
+    const { own, leftOut } = loadModels(
       [
-        'import { getResourceClients } from "@typed-clickhouse/core";',
-        "export const models = { found: typeof getResourceClients };",
+        'import { configureClickHouse, getResourceClients } from "@typed-clickhouse/core";',
+        "export const models = {",
+        "  own: typeof configureClickHouse,",
+        "  leftOut: typeof getResourceClients,",
+        "};",
       ].join("\n"),
     );
-    expect(found).to.equal("undefined");
+    expect(own).to.equal("function");
+    expect(leftOut).to.equal("undefined");
   });
 
   it("reads generatedChecks from core once, when the file loads", function () {

@@ -116,6 +116,13 @@ jobs:
       - name: "@typed-clickhouse/lib build (with declarations)"
         run: pnpm --filter @typed-clickhouse/lib build
 
+      # The generator's tests load generated files with core's built package,
+      # as a project does: core's exports are getters, and a check that read
+      # one on every row would show in the tests and the benchmark. Core is
+      # built from lib's dist, so this comes after lib's build.
+      - name: "@typed-clickhouse/core build"
+        run: pnpm --filter @typed-clickhouse/core build
+
       # The generator requires TypeScript 7's API, an ES module, from
       # CommonJS, which needs Node 20.19 or later on 20 (22.12 on 22); this
       # matrix runs it on the latest of every Node major we support, and the
