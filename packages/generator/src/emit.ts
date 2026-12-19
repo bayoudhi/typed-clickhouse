@@ -11,7 +11,7 @@ import type {
   TagCheck,
   ValidationNode,
 } from "@typed-clickhouse/lib/validation/ir";
-import { CheckWriter, isHelperName } from "./checks";
+import { CHECKS_CONSTANT, CheckWriter, isHelperName } from "./checks";
 import { GeneratorError } from "./errors";
 import { renameInput, stringLiteral, UnsafeExpression } from "./expression";
 
@@ -56,6 +56,7 @@ const CORE = "@typed-clickhouse/core";
  * them starts to use another global.
  */
 const RESERVED_NAMES: ReadonlySet<string> = new Set([
+  CHECKS_CONSTANT,
   "Array",
   "BigInt",
   "Date",
@@ -83,7 +84,8 @@ const MAX_WIDTH = 80;
  * is ALIAS, MATERIALIZED or DEFAULT, so that the two can differ. The checks'
  * helper functions follow `models`, numbered in the order the entries are
  * written. The file imports `generatedChecks` from core, at run time, only
- * when a check calls one of them.
+ * when a check calls one of them, and reads it once into
+ * {@link CHECKS_CONSTANT}, which the checks call it through.
  *
  * Type imports of row types end in `.js` when `esm` is set, as ESM
  * (`nodenext`) projects need. An expression check whose `$input` is not only
@@ -117,7 +119,11 @@ export function emitGeneratedFile(
   for (const entry of sorted) {
     if (entry.rowTypeImport !== undefined) imports.add(entry.rowTypeImport);
   }
-  lines.push(...imports.statements(), "", "export const models: {");
+  lines.push(...imports.statements(), "");
+  if (checks.usesGeneratedChecks) {
+    lines.push(`const ${CHECKS_CONSTANT} = generatedChecks;`, "");
+  }
+  lines.push("export const models: {");
   for (const entry of sorted) {
     const generic = entry.kind === "table" ? "GeneratedTable" : "GeneratedView";
     if (entry.rowTypeImport === undefined) {

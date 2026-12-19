@@ -2,6 +2,7 @@ import { expect } from "chai";
 import * as path from "node:path";
 import type { Column } from "@typed-clickhouse/lib/dataModels/dataModelTypes";
 import { expandColumns } from "../../lib/src/dataModels/compactColumns";
+import { INTERNAL_CHECKS } from "../../lib/src/validation/internalChecks";
 import { emitGeneratedFile, type GeneratedEntry } from "../src/emit";
 import { GeneratorError } from "../src/errors";
 import { loadModels } from "./helpers/fixtures";
@@ -54,6 +55,33 @@ function table(
     columns: [COLUMN],
     validation: { kind: "object", properties: [], index: undefined },
     rowTypeImport,
+  };
+}
+
+/** {@link table} `key`, whose row's `id` is a string checked as a uuid. */
+function uuidTable(key: string): GeneratedEntry {
+  return {
+    ...table(key, undefined),
+    validation: {
+      kind: "object",
+      properties: [
+        {
+          name: "id",
+          optional: false,
+          node: {
+            kind: "string",
+            tags: [
+              {
+                kind: "internal",
+                name: "isFormatUuid",
+                expected: 'string & Format<"uuid">',
+              },
+            ],
+          },
+        },
+      ],
+      index: undefined,
+    },
   };
 }
 
@@ -112,6 +140,8 @@ describe("emitGeneratedFile", function () {
       'import type { GeneratedTable, GeneratedView } from "@typed-clickhouse/core";',
       'import { generatedChecks } from "@typed-clickhouse/core";',
       'import type { AggRow, EventRow } from "./models";',
+      "",
+      "const $tchChecks = generatedChecks;",
       "",
       "export const models: {",
       '  readonly "aggregates_mv": GeneratedView<AggRow>;',
@@ -173,7 +203,7 @@ describe("emitGeneratedFile", function () {
       "function $tch0(input: any): boolean {",
       '  if (typeof input !== "object" || input === null) return false;',
       "  const $0 = input.id;",
-      '  if (!(typeof $0 === "string" && (3 <= $0.length) && generatedChecks.isFormatUuid($0))) return false;',
+      '  if (!(typeof $0 === "string" && (3 <= $0.length) && $tchChecks.isFormatUuid($0))) return false;',
       "  const $1 = input.big;",
       '  if ($1 !== undefined && !(typeof $1 === "bigint" && $1.toString() === "10")) return false;',
       "  return true;",
@@ -297,46 +327,57 @@ describe("emitGeneratedFile", function () {
       esm: false,
     });
     expect(withoutFormat).not.to.include("generatedChecks");
+    expect(withoutFormat).not.to.include("$tchChecks");
     expect(withoutFormat).not.to.match(/^import \{/m);
 
-    const withFormat = emitGeneratedFile(
-      [
-        {
-          ...table("t", undefined),
-          validation: {
-            kind: "object",
-            properties: [
-              {
-                name: "id",
-                optional: false,
-                node: {
-                  kind: "string",
-                  tags: [
-                    {
-                      kind: "internal",
-                      name: "isFormatUuid",
-                      expected: 'string & Format<"uuid">',
-                    },
-                  ],
-                },
-              },
-            ],
-            index: undefined,
-          },
-        },
-      ],
-      { generatedFilePath: GENERATED, esm: false },
-    );
+    const withFormat = emitGeneratedFile([uuidTable("t")], {
+      generatedFilePath: GENERATED,
+      esm: false,
+    });
     expect(withFormat).to.include(
       [
         'import type { GeneratedTable } from "@typed-clickhouse/core";',
         'import { generatedChecks } from "@typed-clickhouse/core";',
         "",
+        "const $tchChecks = generatedChecks;",
+        "",
+        "export const models: {",
       ].join("\n"),
     );
     const { t } = loadModels(withFormat);
     expect(t.is({ id: UUID })).to.equal(true);
     expect(t.is({ id: "x" })).to.equal(false);
+  });
+
+  it("reads generatedChecks from core once, when the file loads", function () {
+    // Core's CommonJS build defines each export as a getter: reading
+    // `generatedChecks` on every check would call it on every row.
+    let reads = 0;
+    const core = Object.defineProperty({}, "generatedChecks", {
+      get: () => {
+        reads++;
+        return INTERNAL_CHECKS;
+      },
+      enumerable: true,
+    });
+    const output = emitGeneratedFile([uuidTable("t")], {
+      generatedFilePath: GENERATED,
+      esm: false,
+    });
+    const { t } = loadModels(output, core);
+    for (let i = 0; i < 3; i++) expect(t.is({ id: UUID })).to.equal(true);
+    expect(reads).to.equal(1);
+  });
+
+  it("aliases a row type named like the checks' constant: $tchChecks", function () {
+    const output = emitGeneratedFile(
+      [table("a", { name: "$tchChecks", file: at("app", "a.ts") })],
+      { generatedFilePath: GENERATED, esm: false },
+    );
+    expect(output).to.include(
+      'import type { $tchChecks as $tchChecks_2 } from "./a";',
+    );
+    expect(output).to.include('  readonly "a": GeneratedTable<$tchChecks_2>;');
   });
 
   it("aliases a row type named like a value the file declares: generatedChecks, $tch0", function () {

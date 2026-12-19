@@ -61,7 +61,8 @@ function write(node: Node): { name: string; declarations: string[] } {
 /**
  * The helper `name` of `writer`, evaluated: its declarations transpiled by
  * TypeScript 7, as `loadModels` does with a generated file, and run with
- * lib's internal checks as `generatedChecks`.
+ * lib's internal checks as `$tchChecks`, the constant a generated file reads
+ * core's `generatedChecks` into.
  */
 function load(writer: CheckWriter, name: string): (input: unknown) => unknown {
   const api = new API({ cwd: os.tmpdir() });
@@ -76,7 +77,7 @@ function load(writer: CheckWriter, name: string): (input: unknown) => unknown {
         fileName: "checks.ts",
       },
     );
-    return new Function("generatedChecks", `${outputText}\nreturn ${name};`)(
+    return new Function("$tchChecks", `${outputText}\nreturn ${name};`)(
       INTERNAL_CHECKS,
     );
   } finally {
@@ -91,7 +92,7 @@ describe("CheckWriter", function () {
       "$tch0",
     );
     expect(writer.declarations()).to.deep.equal([
-      'function $tch0(input: any): boolean { return !!(typeof input === "string" && generatedChecks.isFormatUuid(input)); }',
+      'function $tch0(input: any): boolean { return !!(typeof input === "string" && $tchChecks.isFormatUuid(input)); }',
     ]);
     expect(writer.usesGeneratedChecks).to.equal(true);
   });

@@ -10,6 +10,9 @@
  *     closures are never compiled while every row is good;
  *   - `compileValidators(tree)`: the closures, as 0.4.0 ran them.
  *
+ * The file is loaded with lib's built package as core (see `loadModels`), so
+ * its checks reach core's format checks as they do in a project.
+ *
  * It prints one line per row type, the median of the timed runs for each:
  *
  *   <row type>  generated <median ms>  closures <median ms>
