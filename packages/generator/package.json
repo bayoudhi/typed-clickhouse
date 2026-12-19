@@ -16,6 +16,7 @@
     "typescript": "^7.1.2"
   },
   "devDependencies": {
+    "@typed-clickhouse/core": "workspace:*",
     "@types/chai": "^4.3.5",
     "@types/mocha": "^10.0.1",
     "@types/node": "20.12.13",

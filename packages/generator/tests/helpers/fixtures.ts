@@ -3,7 +3,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { API, ModuleKind, ScriptTarget } from "typescript/sync";
-import { INTERNAL_CHECKS } from "../../../lib/src/validation/internalChecks";
 
 /** lib's source entry, which `@typed-clickhouse/core` maps to in fixtures. */
 export const LIB_ENTRY = path.resolve(
@@ -91,18 +90,31 @@ export function writeFiles(
 }
 
 /**
- * What a generated file takes from `@typed-clickhouse/core` at run time: the
- * internal checks its row checks call, from lib's source.
+ * What a generated file gets for `@typed-clickhouse/core` at run time: core's
+ * built CommonJS package, `dist/index.js`, loaded with `require` as a
+ * project's `tsc` output loads it (an `import` would hand over a copy of the
+ * exports made by the loader). So the file sees core's exports and no others,
+ * each one a getter, as tsup defines them. A generated file that read an
+ * export on every check pays that getter on every row here, as it does in a
+ * project, and the benchmark shows it. A getter written here, or lib's
+ * `serverless` entry, which core re-exports, did not show it: the benchmark
+ * ran the same through them before and after the checks were read once.
+ * Build lib, then core, before the tests.
  */
-const CORE_AT_RUNTIME = { generatedChecks: INTERNAL_CHECKS };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const CORE_AT_RUNTIME: object = require("@typed-clickhouse/core");
 
 /**
  * The `models` object a generated file exports, evaluated: the file
  * transpiled to CommonJS by TypeScript 7 and run. Its only runtime import is
- * `generatedChecks` from core, which gets lib's internal checks; any other
- * module it required would fail.
+ * `@typed-clickhouse/core`, which is `core`: by default
+ * {@link CORE_AT_RUNTIME}, core's built package. Any other module it required
+ * would fail.
  */
-export function loadModels(source: string): Record<string, any> {
+export function loadModels(
+  source: string,
+  core: object = CORE_AT_RUNTIME,
+): Record<string, any> {
   const api = new API({ cwd: os.tmpdir() });
   try {
     const { outputText } = api.transpileModule(source, {
@@ -113,8 +125,8 @@ export function loadModels(source: string): Record<string, any> {
       fileName: "tch.generated.ts",
     });
     const module = { exports: {} as Record<string, any> };
-    const requireCore = (id: string): typeof CORE_AT_RUNTIME => {
-      if (id === "@typed-clickhouse/core") return CORE_AT_RUNTIME;
+    const requireCore = (id: string): object => {
+      if (id === "@typed-clickhouse/core") return core;
       throw new Error(`the generated file required ${id} at runtime`);
     };
     new Function("exports", "require", "module", outputText)(

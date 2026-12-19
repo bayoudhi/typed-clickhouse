@@ -10,13 +10,17 @@
  *     closures are never compiled while every row is good;
  *   - `compileValidators(tree)`: the closures, as 0.4.0 ran them.
  *
+ * The file is loaded with core's built package (see `loadModels`), so its
+ * checks reach core's format checks as they do in a project.
+ *
  * It prints one line per row type, the median of the timed runs for each:
  *
  *   <row type>  generated <median ms>  closures <median ms>
  *
- * Run it from this package, after building lib:
+ * Run it from this package, after building lib and core:
  *
  *   pnpm --filter @typed-clickhouse/lib build
+ *   pnpm --filter @typed-clickhouse/core build
  *   cd packages/generator && pnpm exec tsx scripts/bench-validate.ts
  *
  * Every row is checked valid under both validators before any timing, and the

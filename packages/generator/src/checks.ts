@@ -55,7 +55,10 @@ export class CheckWriter {
   private readonly helpers: string[] = [];
   private callsGeneratedChecks = false;
 
-  /** Whether a helper written so far calls one of core's `generatedChecks`. */
+  /**
+   * Whether a helper written so far calls one of core's `generatedChecks`,
+   * through {@link CHECKS_CONSTANT}: the file must then declare it.
+   */
   get usesGeneratedChecks(): boolean {
     return this.callsGeneratedChecks;
   }
@@ -282,7 +285,7 @@ export class CheckWriter {
       throw new Error(`Unknown internal check "${tag.name}"`);
     }
     this.callsGeneratedChecks = true;
-    return `generatedChecks.${tag.name}(${value})`;
+    return `${CHECKS_CONSTANT}.${tag.name}(${value})`;
   }
 
   /** Takes the next helper's number; {@link define} writes it. */
@@ -301,6 +304,14 @@ export class CheckWriter {
     return name;
   }
 }
+
+/**
+ * The constant a generated file reads core's `generatedChecks` into, once,
+ * when it loads; the helpers call the format checks through it. Core's
+ * CommonJS build defines each export as a getter (as does an app's bundler),
+ * so calling `generatedChecks.<name>` would run that getter on every check.
+ */
+export const CHECKS_CONSTANT = "$tchChecks";
 
 const helperName = (index: number): string => `$tch${index}`;
 
