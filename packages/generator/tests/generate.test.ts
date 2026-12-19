@@ -7,9 +7,13 @@ import { main } from "../src/bin/tch-generate-main";
 import { GeneratorError } from "../src/errors";
 import { generateModels } from "../src/generate";
 import {
+  installed,
+  installOrSkip,
   LIB_ENTRY,
+  linkLibrary,
   loadModels,
   NODE_TYPES,
+  removeInstalledTypeScripts,
   tsconfig,
   withTempDir,
   writeFiles,
@@ -73,6 +77,81 @@ const PROJECT = {
   "app/rows.ts": ROWS,
   "app/tables.ts": TABLES,
 };
+
+/**
+ * The rows of the compile fixture: an `EventRow` with one of each shape the
+ * generated row check writes a helper for (a format check, a number range, an
+ * expression check, a nested object, a tuple with a rest, a union of
+ * literals, an index signature, `any`, an optional `undefined` and a DEFAULT
+ * column), an `AggRow` for a view and an `EmptyRow {}`. A bare tuple has no
+ * ClickHouse column type, so the tuple with a rest sits inside a JSON column.
+ */
+const COMPILE_ROWS = `import type {
+  ClickHouseDefault,
+  ClickHouseJson,
+  tags,
+} from "@typed-clickhouse/core";
+
+type Tag<Props> = { "typia.tag"?: Props };
+type MaxLength10 = Tag<{
+  target: "string";
+  kind: "maxLength";
+  value: 10;
+  validate: "$input.length <= 10";
+}>;
+
+export interface EventRow {
+  id: string & tags.Format<"uuid">;
+  n: number & tags.Type<"uint32">;
+  code: string & MaxLength10;
+  place: { city: string; zip?: string };
+  extra: { pair: [string, ...number[]] } & ClickHouseJson;
+  kind: "click" | "view" | "purchase";
+  scores: Record<string, number>;
+  anything: any;
+  nothing?: undefined;
+  retries: number & ClickHouseDefault<"0">;
+}
+
+export interface AggRow {
+  day: string;
+  total: number;
+}
+
+export interface EmptyRow {}
+`;
+
+const COMPILE_TABLES = `import { MaterializedView, OlapTable } from "@typed-clickhouse/core";
+import { models } from "./tch.generated";
+import { AggRow, EmptyRow, EventRow } from "./rows";
+
+export const events = new OlapTable<EventRow>(
+  "events",
+  { orderByFields: ["id"] },
+  models.events,
+);
+
+export const empty = new OlapTable<EmptyRow>("empty", {}, models.empty);
+
+export const aggregates = new MaterializedView<AggRow>(
+  {
+    materializedViewName: "aggregates_mv",
+    selectStatement: "SELECT 1",
+    selectTables: [events],
+    targetTable: { name: "aggregates" },
+  },
+  models.aggregates_mv,
+);
+`;
+
+/** A project holding the compile fixture, under `compilerOptions`. */
+const compileProject = (
+  compilerOptions: Record<string, unknown>,
+): Record<string, string> => ({
+  "tsconfig.json": tsconfig(compilerOptions, { include: ["app"] }),
+  "app/rows.ts": COMPILE_ROWS,
+  "app/tables.ts": COMPILE_TABLES,
+});
 
 const generatedPath = (root: string): string =>
   path.join(root, "app", "tch.generated.ts");
@@ -168,10 +247,20 @@ describe("generateModels", function () {
   });
 
   it("writes a file that compiles under strict, noUnusedLocals and noUnusedParameters", function () {
-    withTempDir(PROJECT, (root) => {
+    withTempDir(compileProject(STRICTEST), (root) => {
       generateModels({ projectRoot: root, check: false });
       expect(generatedFileDiagnostics(root)).to.deep.equal([]);
     });
+  });
+
+  it("writes a file that compiles under ES2019, with no Node types", function () {
+    withTempDir(
+      compileProject({ ...STRICTEST, target: "ES2019", lib: ["es2019"] }),
+      (root) => {
+        generateModels({ projectRoot: root, check: false });
+        expect(generatedFileDiagnostics(root)).to.deep.equal([]);
+      },
+    );
   });
 
   it("a second run leaves the file unchanged, byte for byte", function () {
@@ -185,7 +274,8 @@ describe("generateModels", function () {
       expect(readGenerated(root)).to.equal(first);
       expect(first).not.to.include("\r");
       expect(first).not.to.include(root);
-      expect(first.endsWith("};\n")).to.equal(true);
+      // The row checks' helpers follow `models`
+      expect(first.endsWith("\n}\n")).to.equal(true);
       expect(
         generateModels({ projectRoot: root, check: true }).status,
       ).to.equal("unchanged");
@@ -223,6 +313,70 @@ export const ${key} = new OlapTable<Row>("${key}", {}, models.${key});
         expect(generated).to.include(
           '  readonly "second": GeneratedTable<Row_2>;\n',
         );
+        expect(generatedFileDiagnostics(root)).to.deep.equal([]);
+      },
+    );
+  });
+
+  it("row types named like the globals the checks use are aliased, and the file still compiles", function () {
+    // `EventRow` makes the file use Array, BigInt, Date, JSON, Math, Object
+    // and RegExp (a pattern tag and a template literal type write it); a
+    // class of each name, each an import in the file, must not take the name
+    // from the global (TS1361).
+    const globals = [
+      "Array",
+      "BigInt",
+      "Date",
+      "JSON",
+      "Math",
+      "Object",
+      "RegExp",
+    ];
+    const events = `import type { ClickHouseJson, tags } from "@typed-clickhouse/core";
+import { OlapTable } from "@typed-clickhouse/core";
+import { models } from "./tch.generated";
+
+export interface EventRow {
+  id: string & tags.Format<"uuid">;
+  n: number & tags.Type<"uint32">;
+  at: Date;
+  slug: string & tags.Pattern<"^[a-z]+$">;
+  ref: \`id_\${string}\`;
+  extra: { pair: [string, ...number[]]; big: 10n; scores: Record<string, number> } & ClickHouseJson;
+}
+
+export const events = new OlapTable<EventRow>("events", { orderByFields: ["id"] }, models.events);
+`;
+    const classTable = (
+      name: string,
+    ) => `import { OlapTable } from "@typed-clickhouse/core";
+import { models } from "./tch.generated";
+
+export class ${name} {
+  id!: string;
+}
+
+export const t_${name.toLowerCase()} = new OlapTable<${name}>("t_${name.toLowerCase()}", { orderByFields: ["id"] }, models.t_${name.toLowerCase()});
+`;
+    withTempDir(
+      {
+        "tsconfig.json": tsconfig(STRICTEST, { include: ["app"] }),
+        "app/events.ts": events,
+        ...Object.fromEntries(
+          globals.map((name) => [
+            `app/${name.toLowerCase()}.ts`,
+            classTable(name),
+          ]),
+        ),
+      },
+      (root) => {
+        generateModels({ projectRoot: root, check: false });
+        const generated = readGenerated(root);
+        for (const name of globals) {
+          expect(generated).to.include(
+            `import type { ${name} as ${name}_2 } from "./${name.toLowerCase()}";\n`,
+          );
+        }
         expect(generatedFileDiagnostics(root)).to.deep.equal([]);
       },
     );
@@ -634,15 +788,16 @@ export interface EventRow {
   });
 
   it("esm imports: a type: module project gets .js imports that compile under nodenext", function () {
+    const project = compileProject({
+      ...STRICTEST,
+      module: "NodeNext",
+      moduleResolution: "NodeNext",
+    });
     withTempDir(
       {
+        ...project,
         "package.json": JSON.stringify({ name: "esm-app", type: "module" }),
-        "tsconfig.json": tsconfig(
-          { ...STRICTEST, module: "NodeNext", moduleResolution: "NodeNext" },
-          { include: ["app"] },
-        ),
-        "app/rows.ts": ROWS,
-        "app/tables.ts": TABLES.replace(
+        "app/tables.ts": COMPILE_TABLES.replace(
           '"./tch.generated"',
           '"./tch.generated.js"',
         ).replace('"./rows"', '"./rows.js"'),
@@ -652,7 +807,7 @@ export interface EventRow {
           generateModels({ projectRoot: root, check: false }).status,
         ).to.equal("written");
         expect(readGenerated(root)).to.include(
-          'import type { AggRow, EventRow } from "./rows.js";\n',
+          'import type { AggRow, EmptyRow, EventRow } from "./rows.js";\n',
         );
         expect(generatedFileDiagnostics(root)).to.deep.equal([]);
       },
@@ -720,6 +875,31 @@ export interface EventRow {
         );
       },
     );
+  });
+});
+
+describe("generateModels, compiled with the project's own TypeScript", function () {
+  before(function () {
+    this.timeout(300000);
+    installOrSkip(this, ["6.0.3"]);
+  });
+
+  after(removeInstalledTypeScripts);
+
+  it("writes a file that compiles under TypeScript 6.0.3, strictest options, against lib's package", function () {
+    this.timeout(180000);
+    withTempDir(compileProject({ ...STRICTEST, paths: {} }), (root) => {
+      linkLibrary(root);
+      generateModels({ projectRoot: root, check: false });
+
+      const result = spawnSync(
+        process.execPath,
+        [path.join(installed.get("6.0.3")!, "bin/tsc"), "-p", root, "--noEmit"],
+        { encoding: "utf8" },
+      );
+
+      expect(result.status, result.stdout + result.stderr).to.equal(0);
+    });
   });
 });
 

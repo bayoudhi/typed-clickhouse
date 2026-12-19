@@ -88,3 +88,6 @@ vendor/upstream-mirror/*.tgz
 # committed copy would silently go stale as dependencies change. See
 # .github/workflows/release.yaml's `third-party-notices` job.
 /THIRD-PARTY-NOTICES.md
+
+# The size fixture is generated into when a test or the benchmark runs in place
+/packages/generator/tests/fixtures/size-project/app/tch.generated.ts

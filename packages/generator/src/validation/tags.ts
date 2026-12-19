@@ -69,12 +69,14 @@ const INTERNAL_CALL = /^\$importInternal\("([^"]*)"\)\(\$input\)$/;
 const TAG_PROPERTY = "typia.tag";
 
 /** Whether `t` is a tag: an object type with a `"typia.tag"` property. */
-export const isTag = (t: Type): boolean =>
-  t.isObjectType() && t.getProperty(TAG_PROPERTY) !== undefined;
+export const isTag = (t: Type, checker: Checker): boolean =>
+  t.isObjectType() && checker.getPropertyOfType(t, TAG_PROPERTY) !== undefined;
 
 /** The members of `type` that are tags (`type` itself, when it is one). */
-export const tagMembers = (type: Type): readonly Type[] =>
-  (type.isIntersectionType() ? type.getTypes() : [type]).filter(isTag);
+export const tagMembers = (type: Type, checker: Checker): readonly Type[] =>
+  (type.isIntersectionType() ? type.getTypes() : [type]).filter((member) =>
+    isTag(member, checker),
+  );
 
 /**
  * The checks the tags on `type` add to a node of kind `kind`, in the order
@@ -102,7 +104,7 @@ export function readTagChecks(
 ): TagCheck<ExpressionSource>[] {
   const on = property ?? typeText(type, checker);
   const checks: TagCheck<ExpressionSource>[] = [];
-  for (const tag of tagMembers(type)) {
+  for (const tag of tagMembers(type, checker)) {
     const check = tagCheck(tag, checker, kind, at, on);
     if (check !== undefined) checks.push(check);
   }
@@ -121,7 +123,7 @@ export function refuseTagChecks(
   at: SourceLocation,
   property: string,
 ): void {
-  for (const tag of tagMembers(type)) {
+  for (const tag of tagMembers(type, checker)) {
     if (tagCheck(tag, checker, subject, at, property) !== undefined) {
       throw new GeneratorError(
         `unsupported tag ${tagKindOf(tag, checker)} on ${property}`,
@@ -155,7 +157,7 @@ const tagCheck = (
     return unsupported();
   }
 
-  const validateSymbol = props.getProperty("validate");
+  const validateSymbol = checker.getPropertyOfType(props, "validate");
   if (validateSymbol === undefined) return undefined;
   const validateType = checker.getTypeOfSymbol(validateSymbol);
   // `validate: undefined`, as `UniqueItems<false>` declares it.
@@ -197,7 +199,7 @@ const propertyType = (
   name: string,
   checker: Checker,
 ): Type | undefined => {
-  const symbol = t.getProperty(name);
+  const symbol = checker.getPropertyOfType(t, name);
   return symbol === undefined ? undefined : (
       checker.getNonNullableType(checker.getTypeOfSymbol(symbol))
     );

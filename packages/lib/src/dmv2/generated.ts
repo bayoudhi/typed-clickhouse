@@ -1,10 +1,26 @@
-import type { Column } from "../dataModels/dataModelTypes";
-import type { ValidationNode } from "../validation/ir";
+import type { CompactColumn } from "../dataModels/compactColumns";
+import { INTERNAL_CHECKS } from "../validation/internalChecks";
+import type { InternalCheckName, ValidationNode } from "../validation/ir";
+
+/**
+ * The checks the validation tree's `internal` tags name, by name. A generated
+ * row check calls the format checks (the regular expressions) through this, so
+ * it and the closures built from the tree run the same code. It is the
+ * library's own table, not a copy.
+ */
+export const generatedChecks: Readonly<
+  Record<InternalCheckName, (input: unknown) => boolean>
+> = INTERNAL_CHECKS;
 
 /**
  * What the generated file holds for a table: the key it is registered under,
- * its columns and the validation tree for its row type. `OlapTable` is built
- * from one of these.
+ * its columns, the validation tree for its row type and, from 0.4.1, a check
+ * for it written out as code. `OlapTable` is built from one of these.
+ *
+ * `is` and `insertIs` are the yes/no check for `T` and for `Insertable<T>`.
+ * They are what a row meets first: only a row they refuse is walked through
+ * the tree, which is where the error messages come from. An entry from a 0.4.0
+ * generated file has neither, and the table falls back to the tree.
  *
  * `__row` is a phantom, never set and never read. It makes `T` invariant, so a
  * `GeneratedTable<A>` cannot be handed to a table declared for another row
@@ -13,8 +29,11 @@ import type { ValidationNode } from "../validation/ir";
 export interface GeneratedTable<T> {
   readonly kind: "table";
   readonly key: string;
-  readonly columns: readonly Column[];
+  readonly columns: readonly CompactColumn[];
   readonly validation: ValidationNode;
+  readonly is?: (input: unknown) => boolean;
+  /** Only written when the check for an insert differs from `is`. */
+  readonly insertIs?: (input: unknown) => boolean;
   readonly __row?: (row: T) => T;
 }
 
@@ -22,7 +41,7 @@ export interface GeneratedTable<T> {
 export interface GeneratedView<T> {
   readonly kind: "view";
   readonly key: string;
-  readonly columns: readonly Column[];
+  readonly columns: readonly CompactColumn[];
   readonly __row?: (row: T) => T;
 }
 

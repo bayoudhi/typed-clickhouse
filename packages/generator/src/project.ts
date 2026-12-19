@@ -9,6 +9,7 @@ import {
   type Checker,
   type Program,
 } from "typescript/sync";
+import { cacheChecker } from "./cachedChecker";
 import { GeneratorError, type SourceLocation } from "./errors";
 
 /** A user's project, opened with the generator's own TypeScript 7. */
@@ -70,7 +71,7 @@ export function openProject(projectRoot: string): GeneratorProject {
         undefined,
       );
     }
-    const checker = program.getProject().checker;
+    const checker = cacheChecker(program.getProject().checker);
     return {
       root,
       program,

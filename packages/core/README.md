@@ -116,7 +116,7 @@ npx typed-clickhouse generate models --check
 | --- | --- |
 | `0` | The file is written, or is already up to date |
 | `1` | With `--check` only: the file is missing or out of date |
-| `2` | An error: no `tch.config.toml` in the directory, a type that cannot be generated, a resource with a non-literal name. The message names the file and line when there is one |
+| `2` | An error: no `tch.config.toml` in the directory, a core of another version than the CLI, or no core installed, a type that cannot be generated, a resource with a non-literal name. The message names the file and line when there is one |
 
 The check compares the file byte for byte, so anything that rewrites it makes
 it read as out of date. Keep formatters away from it (list it in
@@ -361,8 +361,8 @@ uses to run your compiled TypeScript models. The CLI package,
 
 | Binary | What it does |
 | --- | --- |
-| `tch-generate [--check]` | The same as `typed-clickhouse generate models`: writes `tch.generated.ts`. Exits `0` when the file is written or up to date, `1` when `--check` finds it stale, `2` on an error |
-| `tch-build [outDir]` | Writes `tch.generated.ts`, then compiles the project (to `outDir`, else the `outDir` of `tsconfig.json`, else `.tch/compiled`). Exits `0` when it compiled, `1` when TypeScript reported errors, `2` on a generator error or an unsupported TypeScript |
+| `tch-generate [--check]` | Writes `tch.generated.ts`, as `typed-clickhouse generate models` does, except that only the CLI checks first that the installed core is the CLI's version; run alone, `tch-generate` does not. Exits `0` when the file is written or up to date, `1` when `--check` finds it stale, `2` on an error |
+| `tch-build [outDir]` | Writes `tch.generated.ts`, then compiles the project (to `outDir`, else the `outDir` of `tsconfig.json`, else `.tch/compiled`). Only the CLI checks first that the installed core is the CLI's version; run alone, `tch-build` does not. Exits `0` when it compiled, `1` when TypeScript reported errors, `2` on a generator error or an unsupported TypeScript |
 
 `tch-build` stops with `typed-clickhouse 0.4.0 needs TypeScript 6.0 or later,
 found <version>` when your project's TypeScript is older than 6.0. A build that

@@ -1,5 +1,5 @@
 import type { Column } from "../dataModels/dataModelTypes";
-import type { ValidationNode } from "./ir";
+import type { ExpressionCheck, ValidationNode } from "./ir";
 
 /**
  * The validation tree for `Insertable<T>`, derived from the tree for `T`:
@@ -10,11 +10,15 @@ import type { ValidationNode } from "./ir";
  * Only the row's own properties change. A nested object that happens to have a
  * property of the same name is left alone. A column that is both computed and
  * defaulted counts as computed. The node it is given is not modified.
+ *
+ * It is generic in the tree's expression checks, so the generator can derive
+ * the insertable tree from its own tree (whose expressions are source text)
+ * with the function the library derives it with at run time.
  */
-export function toInsertableNode(
-  node: ValidationNode,
+export function toInsertableNode<E = ExpressionCheck>(
+  node: ValidationNode<E>,
   columns: readonly Column[],
-): ValidationNode {
+): ValidationNode<E> {
   const computed = new Set<string>(
     columns
       .filter((column) => column.alias != null || column.materialized != null)
@@ -24,7 +28,7 @@ export function toInsertableNode(
     columns.filter((column) => column.default != null).map((c) => c.name),
   );
 
-  const patch = (current: ValidationNode): ValidationNode => {
+  const patch = (current: ValidationNode<E>): ValidationNode<E> => {
     switch (current.kind) {
       case "object":
         return {

@@ -9,7 +9,7 @@ import { ClickHouseEngines, Insertable } from "../../dataModels/types";
 import { getInternalRegistry, isClientOnlyMode } from "../internal";
 import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
-import { compileValidators, toInsertableNode } from "../../validation";
+import { lazyValidators, toInsertableNode } from "../../validation";
 import type {
   ConfigurationRegistry,
   RuntimeClickHouseConfig,
@@ -785,8 +785,9 @@ export class OlapTable<T> extends TypedBase<T, OlapConfig<T>> {
     requireGenerated("OlapTable", registryKey, generated);
 
     super(name, resolvedConfig, generated);
-    this.insertValidators = compileValidators<Insertable<T>>(
-      toInsertableNode(generated.validation, generated.columns),
+    this.insertValidators = lazyValidators<Insertable<T>>(
+      generated.insertIs ?? generated.is,
+      toInsertableNode(generated.validation, this.columnArray),
     );
     this.name = name;
 

@@ -18,6 +18,63 @@ later in step 1 and go straight there.
 
 ---
 
+## Upgrading from 0.4.0 to 0.4.1
+
+0.4.1 changes what `typed-clickhouse generate models` writes to
+`tch.generated.ts`, and nothing you write. Each table's yes/no row check is now
+generated as code in the file, so a valid row is checked without walking the
+validation tree, and the columns are written compactly, which offsets the added
+checks: on the release's test project (a 70-column and a 20-column table) the
+file is no bigger than 0.4.0's; yours may differ. The verdicts are the same as
+in 0.4.0, and your tables do not change: `typed-clickhouse plan` stays empty.
+
+### 1. Upgrade the packages and generate again
+
+```bash
+npm install @typed-clickhouse/core@^0.4.1
+npm install -D @typed-clickhouse/cli@^0.4.1
+npx typed-clickhouse generate models
+```
+
+Upgrade the CLI and core together, then commit the file the last command
+writes. Until you do, `generate models --check` (see
+[step 8](#8-check-the-file-in-ci) of the 0.4 upgrade) exits `1`: the file you
+have is the one 0.4.0 wrote, and 0.4.1 writes another.
+
+A file 0.4.0 wrote keeps working on 0.4.1 core. It has no generated check and
+its columns are in full, so its tables validate through the validation trees,
+which core compiles on first use, at the speed 0.4.0 had. They gain nothing
+until you generate again.
+
+### 2. Read columns from the table
+
+Read a table's columns from `table.columnArray`. The entry in
+`tch.generated.ts` now lists its columns compactly: a field that holds its
+default (`primary_key: false`, `default: null`, an empty `annotations`, and so
+on) is left out. Core puts every field back where it builds a table or a
+materialized view, so `table.columnArray` holds full columns, as before, and
+only code that read `columns` from the generated entry sees a difference.
+
+### Also changed in 0.4.1
+
+- **Every command that regenerates `tch.generated.ts` refuses a core of another
+  version.** A file 0.4.1 writes needs 0.4.1 core, so the CLI compares the two
+  before it writes: in `generate models`, and in the build step that every
+  command that loads your models runs first (`plan`, `migrate`, `check`, `ls`,
+  `peek` and `seed`, and `build`, which runs `check`). It reads
+  `node_modules/@typed-clickhouse/core/package.json`, from the project
+  directory up through its parents, and on a difference stops with the message
+  from [step 1 of the 0.4 upgrade](#1-upgrade-the-packages-to-04); `generate
+  models` exits `2`. It stops the same way when it finds no core there. A
+  development build of the CLI skips the check, as the version check of the
+  other commands already does. Before this check, those other commands
+  rewrote the file and then failed to compile it, with an error that did not
+  name the versions.
+- **Dates.** A date or date-time string is now checked without a regular
+  expression. It accepts and refuses the same strings.
+
+---
+
 ## Upgrading from 0.3 to 0.4
 
 0.4 removes the compiler plugin. Until 0.3, a plugin inside `tspc` read your

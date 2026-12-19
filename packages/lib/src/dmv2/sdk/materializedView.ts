@@ -1,3 +1,4 @@
+import { expandColumns } from "../../dataModels/compactColumns";
 import { ClickHouseEngines } from "../../dataModels/types";
 import { Sql, toStaticQuery } from "../../sqlHelpers";
 import { OlapConfig, OlapTable } from "./olapTable";
@@ -274,7 +275,7 @@ export class MaterializedView<TargetTable> {
               options.engine ??
               ClickHouseEngines.MergeTree,
           } as OlapConfig<TargetTable>,
-          generated.columns,
+          expandColumns(generated.columns),
         );
 
     if (targetTable.name === options.materializedViewName) {

@@ -1,10 +1,12 @@
 use std::fs;
+use std::path::Path;
 
 use serde_json::Value;
 
+use crate::framework::typescript::bin::check_core_version;
 use crate::framework::typescript::node_tool::{node_tool_command, run_captured, NodeTool};
 use crate::project::Project;
-use crate::utilities::constants::CLI_PROJECT_INTERNAL_DIR;
+use crate::utilities::constants::{CLI_PROJECT_INTERNAL_DIR, CLI_VERSION};
 use crate::utilities::system::failure_output;
 
 #[derive(Debug, thiserror::Error)]
@@ -29,6 +31,11 @@ pub enum TypescriptParsingError {
 
     #[error("TypeScript compilation failed: {0}")]
     CompilationError(String),
+
+    /// The installed `@typed-clickhouse/core` is not the CLI's version, or there is none. The
+    /// message says which, and what to install.
+    #[error("{0}")]
+    CoreVersionError(String),
 }
 
 /// Default output directory for compiled TypeScript code.
@@ -69,6 +76,9 @@ pub fn get_compiled_index_path(project: &Project) -> std::path::PathBuf {
 /// with `noEmitOnError: true`. Respects the user's tsconfig.json outDir if specified, otherwise
 /// uses .tch/compiled.
 ///
+/// First checks that the installed `@typed-clickhouse/core` is the CLI's version, as `generate
+/// models` does, since `tch-build` would write a file that core cannot compile.
+///
 /// Any failure, a generator error or a compile error, is an error here. A compiled index left by
 /// an earlier run is never accepted in its place: it would describe a schema the source no longer
 /// has.
@@ -76,11 +86,26 @@ pub fn get_compiled_index_path(project: &Project) -> std::path::PathBuf {
 /// This should be called before loading TypeScript infrastructure to ensure
 /// compiled artifacts exist for the dmv2-serializer.
 pub fn ensure_typescript_compiled(project: &Project) -> Result<(), TypescriptParsingError> {
+    compile_project(&project.project_location, &project.source_dir, CLI_VERSION)
+}
+
+/// [`ensure_typescript_compiled`] for a CLI of version `cli_version`.
+fn compile_project(
+    project_dir: &Path,
+    source_dir: &str,
+    cli_version: &str,
+) -> Result<(), TypescriptParsingError> {
+    // `tch-build` rewrites `tch.generated.ts` in the format of the CLI's version, and compiles
+    // it against the installed core: a core of another version fails there with TypeScript errors
+    // that do not say why. Refuse it first, with the message `generate models` gives.
+    check_core_version(project_dir, cli_version)
+        .map_err(TypescriptParsingError::CoreVersionError)?;
+
     // Don't pass outDir - let tch-build read from tsconfig or use default.
-    let mut command = node_tool_command(NodeTool::Build, &project.project_location, &|name| {
+    let mut command = node_tool_command(NodeTool::Build, project_dir, &|name| {
         std::env::var(name).ok()
     });
-    command.env("TCH_SOURCE_DIR", &project.source_dir);
+    command.env("TCH_SOURCE_DIR", source_dir);
 
     let output = run_captured(NodeTool::Build, &mut command)
         .map_err(|e| TypescriptParsingError::CompilationError(e.to_string()))?;
@@ -139,5 +164,84 @@ mod tests {
             compile_failure_message("", " \n"),
             "tch-build failed without printing anything"
         );
+    }
+
+    /// A project whose `node_modules` holds `@typed-clickhouse/core` of `core_version` (none when
+    /// `None`) and a `tch-build` that only records that it ran.
+    #[cfg(unix)]
+    fn project_with_a_recording_build(
+        core_version: Option<&str>,
+    ) -> (tempfile::TempDir, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let project = tempfile::tempdir().unwrap();
+        let modules = project.path().join("node_modules");
+        if let Some(version) = core_version {
+            let core = modules.join("@typed-clickhouse/core");
+            fs::create_dir_all(&core).unwrap();
+            fs::write(
+                core.join("package.json"),
+                format!(r#"{{ "version": "{version}" }}"#),
+            )
+            .unwrap();
+        }
+        let ran = project.path().join("tch-build-ran");
+        let bin = modules.join(".bin");
+        fs::create_dir_all(&bin).unwrap();
+        let tool = bin.join("tch-build");
+        fs::write(
+            &tool,
+            format!("#!/bin/sh\nprintf '' > '{}'\n", ran.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        (project, ran)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_core_of_another_version_is_refused_before_tch_build_runs() {
+        let (project, ran) = project_with_a_recording_build(Some("0.4.0"));
+
+        let error = compile_project(project.path(), "app", "0.4.1").unwrap_err();
+
+        let message = error.to_string();
+        assert!(message.contains("Version mismatch"), "{message}");
+        assert!(message.contains("0.4.0"), "{message}");
+        assert!(message.contains("0.4.1"), "{message}");
+        assert!(!ran.exists(), "tch-build ran before the version check");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_core_is_refused_before_tch_build_runs() {
+        let (project, ran) = project_with_a_recording_build(None);
+
+        let error = compile_project(project.path(), "app", "0.4.1").unwrap_err();
+
+        assert!(error.to_string().contains("is not installed"), "{error}");
+        assert!(!ran.exists(), "tch-build ran before the version check");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_core_of_the_cli_version_is_built() {
+        let (project, ran) = project_with_a_recording_build(Some("0.4.1"));
+
+        compile_project(project.path(), "app", "0.4.1").unwrap();
+
+        assert!(ran.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dev_cli_builds_against_any_core() {
+        for (cli_version, core_version) in [("0.0.1", Some("9.9.9")), ("0.4.1-dev.3", None)] {
+            let (project, ran) = project_with_a_recording_build(core_version);
+
+            compile_project(project.path(), "app", cli_version).unwrap();
+
+            assert!(ran.exists(), "{cli_version}");
+        }
     }
 }

@@ -1,5 +1,6 @@
+import { expandColumns } from "../dataModels/compactColumns";
 import { Column } from "../dataModels/dataModelTypes";
-import { compileValidators } from "../validation/compile";
+import { lazyValidators } from "../validation/lazy";
 import type { GeneratedTable } from "./generated";
 import { getSourceFileInfo } from "./utils/stackTrace";
 
@@ -37,7 +38,10 @@ export class TypedBase<T, C> {
   /** The configuration object specific to this resource type. */
   config: C;
 
-  /** Validation functions for type T, built from the generated validation tree. */
+  /**
+   * Validation functions for type T. Rows the generated check accepts never
+   * touch the validation tree; the first row it refuses compiles the tree.
+   */
   validators?: TypiaValidators<T>;
 
   /** Optional metadata for the resource, always present as an object. */
@@ -52,7 +56,7 @@ export class TypedBase<T, C> {
    *   and the validation tree for its row type T.
    */
   constructor(name: string, config: C, generated: GeneratedTable<T>) {
-    this.columnArray = [...generated.columns];
+    this.columnArray = expandColumns(generated.columns);
     const columnsObj = {} as any;
     this.columnArray.forEach((column) => {
       columnsObj[column.name] = column;
@@ -61,7 +65,7 @@ export class TypedBase<T, C> {
 
     this.name = name;
     this.config = config;
-    this.validators = compileValidators<T>(generated.validation);
+    this.validators = lazyValidators<T>(generated.is, generated.validation);
 
     // Always ensure metadata is an object and attach stackTrace (last 10 lines only)
     this.metadata =

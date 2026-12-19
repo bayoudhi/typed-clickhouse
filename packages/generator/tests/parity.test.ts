@@ -14,14 +14,17 @@ import {
 import type { Column } from "@typed-clickhouse/lib/dataModels/dataModelTypes";
 import { PARITY_ROWS } from "../../lib/tests/parity/rows";
 import { toColumns } from "../src/columns/typeConvert";
+import { emitGeneratedFile } from "../src/emit";
 import { toValidationNode } from "../src/validation/toValidationNode";
+import { loadModels } from "./helpers/fixtures";
 import { toRuntimeNode } from "./helpers/runtimeNode";
 import { withTempProject } from "./helpers/tempProject";
 
 // What typia 0.3.2's validators said about every row of the parity corpus
 // (packages/lib/tests/parity/README.md). The trees the generator builds, run
 // through lib's runtime, must say the same about every row: for T and for
-// Insertable<T>.
+// Insertable<T>. So must the checks the generated file writes from those
+// trees: `is`, and `insertIs` (or `is` when the file writes none).
 
 const PARITY_DIR = path.resolve(__dirname, "../../lib/tests/parity");
 const MODELS = path.join(PARITY_DIR, "models.ts");
@@ -75,11 +78,32 @@ function buildCorpus(): Map<string, Built> {
   });
 }
 
+/** The generated file holding a table for every corpus interface, loaded. */
+function loadGenerated(corpus: Map<string, Built>): Record<string, any> {
+  return loadModels(
+    emitGeneratedFile(
+      [...corpus].map(([name, built]) => ({
+        kind: "table",
+        key: name,
+        columns: built.columns,
+        validation: built.node,
+        rowTypeImport: undefined,
+      })),
+      {
+        generatedFilePath: path.join(PARITY_DIR, "tch.generated.ts"),
+        esm: false,
+      },
+    ),
+  );
+}
+
 describe("parity with typia 0.3.2's verdicts", function () {
   let corpus: Map<string, Built>;
+  let generated: Record<string, any>;
 
   before(function () {
     corpus = buildCorpus();
+    generated = loadGenerated(corpus);
   });
 
   it("covers every corpus interface, one verdict per row", function () {
@@ -96,6 +120,12 @@ describe("parity with typia 0.3.2's verdicts", function () {
     }
   });
 
+  it("writes insertIs for ComputedRow only, the table with computed and defaulted columns", function () {
+    expect(
+      Object.keys(generated).filter((name) => "insertIs" in generated[name]),
+    ).to.deep.equal(["ComputedRow"]);
+  });
+
   for (const [name, verdicts] of Object.entries(VERDICTS)) {
     const rows = PARITY_ROWS[name] ?? [];
 
@@ -103,21 +133,35 @@ describe("parity with typia 0.3.2's verdicts", function () {
       const built = corpus.get(name);
       if (built === undefined) throw new Error(`no tree built for ${name}`);
       const node = toRuntimeNode(built.node);
-      const validators = {
-        full: compileValidators<unknown>(node),
-        insert: compileValidators<unknown>(
-          toInsertableNode(node, built.columns),
-        ),
-      };
+      const entry = generated[name];
+      const checks: readonly {
+        readonly label: string;
+        readonly set: keyof Verdicts;
+        readonly is: (input: unknown) => unknown;
+      }[] = [
+        { label: "full", set: "full", is: compileValidators<unknown>(node).is },
+        {
+          label: "insert",
+          set: "insert",
+          is: compileValidators<unknown>(toInsertableNode(node, built.columns))
+            .is,
+        },
+        { label: "generated is", set: "full", is: entry.is },
+        {
+          label: "generated insert",
+          set: "insert",
+          is: entry.insertIs ?? entry.is,
+        },
+      ];
 
       const mismatches: string[] = [];
       rows.forEach((row, i) => {
-        for (const set of ["full", "insert"] as const) {
-          const got = validators[set].is(row);
+        for (const { label, set, is } of checks) {
+          const got = is(row);
           const want = verdicts[set][i];
           if (got !== want) {
             mismatches.push(
-              `${name} row ${i} (${set}): typia said ${want}, got ${got}: ${inspect(row, { depth: 4, breakLength: Infinity, compact: true })}`,
+              `${name} row ${i} (${label}): typia said ${want}, got ${String(got)}: ${inspect(row, { depth: 4, breakLength: Infinity, compact: true })}`,
             );
           }
         }

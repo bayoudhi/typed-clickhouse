@@ -38,6 +38,11 @@
       "import": "./dist/compiler-config.mjs",
       "require": "./dist/compiler-config.js"
     },
+    "./generator-runtime": {
+      "types": "./dist/generator-runtime.d.ts",
+      "import": "./dist/generator-runtime.mjs",
+      "require": "./dist/generator-runtime.js"
+    },
     "./rewrite-import-extensions": {
       "types": "./dist/rewrite-import-extensions.d.ts",
       "import": "./dist/rewrite-import-extensions.mjs",

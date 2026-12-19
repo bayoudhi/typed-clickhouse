@@ -1,18 +1,19 @@
 import { expect } from "chai";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { main } from "../src/bin/tch-build-main";
 import {
-  LIB_ENTRY,
+  installed,
+  installOrSkip,
+  linkLibrary,
   NODE_TYPES,
+  removeInstalledTypeScripts,
   tsconfig,
   withTempDir,
 } from "./helpers/fixtures";
 
 const GENERATOR_DIR = path.resolve(__dirname, "..");
-const LIB_DIR = path.dirname(path.dirname(LIB_ENTRY));
 /** The temporary tsconfig `tch-build` compiles with, written in the project. */
 const TEMP_TSCONFIG = "tsconfig.tch-build.json";
 /** What a project on a TypeScript older than 6.0 is told, exactly. */
@@ -65,13 +66,6 @@ const PROJECT = {
   "app/index.ts": `export * from "./tables";\n`,
 };
 
-/** Links lib into the project as `@typed-clickhouse/core`. */
-function linkLibrary(root: string): void {
-  const scope = path.join(root, "node_modules/@typed-clickhouse");
-  fs.mkdirSync(scope, { recursive: true });
-  fs.symlinkSync(LIB_DIR, path.join(scope, "core"), "dir");
-}
-
 /** Gives the project the TypeScript installed in `typescriptDir`. */
 function linkTypeScript(root: string, typescriptDir: string): void {
   fs.mkdirSync(path.join(root, "node_modules"), { recursive: true });
@@ -121,38 +115,6 @@ function compilerVersion(root: string, outDir: string): string {
 
 const readJson = (file: string): any =>
   JSON.parse(fs.readFileSync(file, "utf8"));
-
-/**
- * One directory per TypeScript version, installed once for the whole run
- * from the npm registry. `undefined` until {@link installTypeScript}.
- */
-const installed = new Map<string, string>();
-
-function installTypeScript(version: string): void {
-  const prefix = fs.mkdtempSync(path.join(os.tmpdir(), "tch-build-ts-"));
-  fs.writeFileSync(path.join(prefix, "package.json"), "{}");
-  const result = spawnSync(
-    "npm",
-    [
-      "install",
-      "--prefix",
-      prefix,
-      `typescript@${version}`,
-      "--no-audit",
-      "--no-fund",
-      "--ignore-scripts",
-      "--loglevel=error",
-    ],
-    { encoding: "utf8", timeout: 240000 },
-  );
-  if (result.status !== 0) {
-    fs.rmSync(prefix, { recursive: true, force: true });
-    throw new Error(
-      `npm install typescript@${version} failed: ${result.stderr || result.error}`,
-    );
-  }
-  installed.set(version, path.join(prefix, "node_modules/typescript"));
-}
 
 describe("tch-build", function () {
   // Compiles with TypeScript 7.1, the generator's own: no project TypeScript.
@@ -377,30 +339,12 @@ export type EventRow = Omit<Base, "x">;
   });
 
   describe("with the project's own TypeScript", function () {
-    let offline = false;
     before(function () {
       this.timeout(600000);
-      try {
-        installTypeScript("6.0.3");
-        installTypeScript("5.9.3");
-      } catch (e) {
-        offline = true;
-        process.stderr.write(
-          `tch-build: skipping the project-TypeScript tests, the npm registry cannot be reached (${(e as Error).message.split("\n")[0]})\n`,
-        );
-      }
-      if (offline) this.skip();
+      installOrSkip(this, ["6.0.3", "5.9.3"]);
     });
 
-    after(function () {
-      for (const typescriptDir of installed.values()) {
-        fs.rmSync(path.dirname(path.dirname(typescriptDir)), {
-          recursive: true,
-          force: true,
-        });
-      }
-      installed.clear();
-    });
+    after(removeInstalledTypeScripts);
 
     it("compiles with TypeScript 6.0 into .tch/compiled and records the outDir", function () {
       this.timeout(180000);

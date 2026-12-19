@@ -1,13 +1,18 @@
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { API, ModuleKind, ScriptTarget } from "typescript/sync";
+import { INTERNAL_CHECKS } from "../../../lib/src/validation/internalChecks";
 
 /** lib's source entry, which `@typed-clickhouse/core` maps to in fixtures. */
 export const LIB_ENTRY = path.resolve(
   __dirname,
   "../../../lib/src/browserCompatible.ts",
 );
+
+/** lib's package directory, which {@link linkLibrary} links into a fixture. */
+const LIB_DIR = path.dirname(path.dirname(LIB_ENTRY));
 
 /**
  * Compiler options that give a fixture compiled with tsc Node's types: lib's
@@ -62,6 +67,17 @@ export function withTempDir<R>(
   }
 }
 
+/**
+ * Links lib into the project at `root` as `@typed-clickhouse/core`. Its
+ * compiled code is never loaded by a compile, so the project only needs lib's
+ * declarations (`pnpm --filter @typed-clickhouse/lib build`).
+ */
+export function linkLibrary(root: string): void {
+  const scope = path.join(root, "node_modules/@typed-clickhouse");
+  fs.mkdirSync(scope, { recursive: true });
+  fs.symlinkSync(LIB_DIR, path.join(scope, "core"), "dir");
+}
+
 /** Writes `files`, paths relative to `root`, creating directories. */
 export function writeFiles(
   root: string,
@@ -75,9 +91,16 @@ export function writeFiles(
 }
 
 /**
+ * What a generated file takes from `@typed-clickhouse/core` at run time: the
+ * internal checks its row checks call, from lib's source.
+ */
+const CORE_AT_RUNTIME = { generatedChecks: INTERNAL_CHECKS };
+
+/**
  * The `models` object a generated file exports, evaluated: the file
- * transpiled to CommonJS by TypeScript 7 and run. Its imports are type-only,
- * so it needs no module at runtime.
+ * transpiled to CommonJS by TypeScript 7 and run. Its only runtime import is
+ * `generatedChecks` from core, which gets lib's internal checks; any other
+ * module it required would fail.
  */
 export function loadModels(source: string): Record<string, any> {
   const api = new API({ cwd: os.tmpdir() });
@@ -90,16 +113,106 @@ export function loadModels(source: string): Record<string, any> {
       fileName: "tch.generated.ts",
     });
     const module = { exports: {} as Record<string, any> };
-    const requireNothing = (id: string): never => {
+    const requireCore = (id: string): typeof CORE_AT_RUNTIME => {
+      if (id === "@typed-clickhouse/core") return CORE_AT_RUNTIME;
       throw new Error(`the generated file required ${id} at runtime`);
     };
     new Function("exports", "require", "module", outputText)(
       module.exports,
-      requireNothing,
+      requireCore,
       module,
     );
     return module.exports.models;
   } finally {
     api.close();
   }
+}
+
+/**
+ * The TypeScript versions {@link installTypeScript} installed from the npm
+ * registry, each mapped to its package directory, until
+ * {@link removeInstalledTypeScripts}.
+ */
+export const installed = new Map<string, string>();
+
+/**
+ * Installs `typescript@<version>` from the npm registry into a fresh
+ * temporary directory and records it in {@link installed}. Throws when npm
+ * fails, for instance with no network.
+ */
+export function installTypeScript(version: string): void {
+  const prefix = fs.mkdtempSync(path.join(os.tmpdir(), "tch-build-ts-"));
+  fs.writeFileSync(path.join(prefix, "package.json"), "{}");
+  const result = spawnSync(
+    "npm",
+    [
+      "install",
+      "--prefix",
+      prefix,
+      `typescript@${version}`,
+      "--no-audit",
+      "--no-fund",
+      "--ignore-scripts",
+      "--loglevel=error",
+    ],
+    { encoding: "utf8", timeout: 240000 },
+  );
+  if (result.status !== 0) {
+    fs.rmSync(prefix, { recursive: true, force: true });
+    throw new Error(
+      `npm install typescript@${version} failed: ${result.stderr || result.error}`,
+    );
+  }
+  installed.set(version, path.join(prefix, "node_modules/typescript"));
+}
+
+/**
+ * Whether the run is a CI one: `CI` is set, to anything but empty, `false` or
+ * `0` (GitHub Actions sets `CI=true`).
+ */
+const inCi = (): boolean => {
+  const ci = process.env.CI;
+  return ci !== undefined && ci !== "" && ci !== "false" && ci !== "0";
+};
+
+/**
+ * What {@link installOrSkip} takes of a mocha context: `this` in a hook.
+ * `skip` throws in mocha, which ends the hook.
+ */
+export interface Skippable {
+  skip(): unknown;
+}
+
+/**
+ * Installs each of `versions` with `install`, for a `before` hook that needs
+ * them. When an install fails, the hook fails in CI, where a missing proof
+ * must not pass as a pending test: the error is rethrown. Elsewhere it
+ * prints the error's first line on stderr and skips the hook's tests, as a
+ * developer without a network would want.
+ */
+export function installOrSkip(
+  context: Skippable,
+  versions: readonly string[],
+  install: (version: string) => void = installTypeScript,
+): void {
+  try {
+    for (const version of versions) install(version);
+  } catch (e) {
+    if (inCi()) throw e;
+    process.stderr.write(
+      `skipping the tests that need TypeScript ${versions.join(", ")}: ${(e as Error).message.split("\n")[0]}\n`,
+    );
+    context.skip();
+  }
+}
+
+/** Removes every TypeScript {@link installTypeScript} installed. */
+export function removeInstalledTypeScripts(): void {
+  for (const typescriptDir of installed.values()) {
+    fs.rmSync(path.dirname(path.dirname(typescriptDir)), {
+      recursive: true,
+      force: true,
+    });
+  }
+  installed.clear();
 }
