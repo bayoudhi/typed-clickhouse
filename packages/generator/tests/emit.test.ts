@@ -359,10 +359,18 @@ describe("emitGeneratedFile", function () {
     expect(output).to.include('  readonly "b": GeneratedTable<$tch0_2>;');
   });
 
-  it("aliases a row type named like a global the file's checks use: Array, BigInt, Date, JSON, Math, Object", function () {
+  it("aliases a row type named like a global the file's checks use: Array, BigInt, Date, JSON, Math, Object, RegExp", function () {
     // An `import type` of one of these names takes it from the global in
     // the whole file: `instanceof Date` is then TS1361.
-    const globals = ["Array", "BigInt", "Date", "JSON", "Math", "Object"];
+    const globals = [
+      "Array",
+      "BigInt",
+      "Date",
+      "JSON",
+      "Math",
+      "Object",
+      "RegExp",
+    ];
     const output = emitGeneratedFile(
       globals.map((name) =>
         table(name.toLowerCase(), {

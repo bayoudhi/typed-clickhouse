@@ -319,10 +319,19 @@ export const ${key} = new OlapTable<Row>("${key}", {}, models.${key});
   });
 
   it("row types named like the globals the checks use are aliased, and the file still compiles", function () {
-    // `EventRow` makes the file use Array, BigInt, Date, JSON, Math and
-    // Object; a class of each name, each an import in the file, must not take
-    // the name from the global (TS1361).
-    const globals = ["Array", "BigInt", "Date", "JSON", "Math", "Object"];
+    // `EventRow` makes the file use Array, BigInt, Date, JSON, Math, Object
+    // and RegExp (a pattern tag and a template literal type write it); a
+    // class of each name, each an import in the file, must not take the name
+    // from the global (TS1361).
+    const globals = [
+      "Array",
+      "BigInt",
+      "Date",
+      "JSON",
+      "Math",
+      "Object",
+      "RegExp",
+    ];
     const events = `import type { ClickHouseJson, tags } from "@typed-clickhouse/core";
 import { OlapTable } from "@typed-clickhouse/core";
 import { models } from "./tch.generated";
@@ -331,6 +340,8 @@ export interface EventRow {
   id: string & tags.Format<"uuid">;
   n: number & tags.Type<"uint32">;
   at: Date;
+  slug: string & tags.Pattern<"^[a-z]+$">;
+  ref: \`id_\${string}\`;
   extra: { pair: [string, ...number[]]; big: 10n; scores: Record<string, number> } & ClickHouseJson;
 }
 

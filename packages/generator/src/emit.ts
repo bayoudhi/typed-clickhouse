@@ -49,9 +49,11 @@ const CORE = "@typed-clickhouse/core";
  * code calls: a row type's import never takes them, nor a helper's name (see
  * {@link isHelperName}). An `import type` of `Date` takes the name from the
  * global in the whole file, and `instanceof Date` then fails to compile
- * (TS1361). The globals are those the checks (`checks.ts`) and the file's own
- * values (`JSON.parse`, `BigInt`) write: add one here when either starts to
- * use another.
+ * (TS1361). The globals come from three sources: the checks (`checks.ts`), the
+ * file's own values (`JSON.parse`, `BigInt`) and the library's tag
+ * expressions, which are written into the file as they stand (`RegExp` from a
+ * `tags.Pattern` or a template literal type). Add a name here when any of
+ * them starts to use another global.
  */
 const RESERVED_NAMES: ReadonlySet<string> = new Set([
   "Array",
@@ -64,6 +66,7 @@ const RESERVED_NAMES: ReadonlySet<string> = new Set([
   "Math",
   "models",
   "Object",
+  "RegExp",
 ]);
 
 /** Lines up to this width hold a value on one line. */
