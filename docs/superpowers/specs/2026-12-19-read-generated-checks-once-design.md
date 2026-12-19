@@ -51,8 +51,10 @@ for core, so `generatedChecks` is a plain property there.
 - On the reference project, rc.2 beats 0.3.2 on every validation bar: both row
   types, `validate` and an insert's validation. As for rc.1, this is judged
   outside this repository.
-- The generated file gets no bigger. Each call site is 5 characters shorter
-  (`$tchChecks.` against `generatedChecks.`); the constant adds one line.
+- The generated file stays no bigger than 0.4.0's (`size.test.ts`). Each call
+  site is 5 characters shorter (`$tchChecks.` against `generatedChecks.`); the
+  constant and the blank line after it add 37 bytes, so a file with 8 or more
+  format checks is smaller than the one rc.1 wrote.
 
 ## Non-goals
 
@@ -89,8 +91,10 @@ for core, so `generatedChecks` is a plain property there.
   so a row type named `$tchChecks` is imported under an alias, as one named
   `generatedChecks` already is.
 - **Tests**: `loadModels` hands the generated file lib's built CommonJS
-  package as core, loaded with `require` as a project's `tsc` output loads
-  core. tsup builds core from lib the same way, so every export is a getter,
+  `serverless` entry as core, the entry core re-exports, so the file gets
+  core's exports and none of the lib exports core leaves out. It is loaded
+  with `require` as a project's `tsc` output loads core. tsup builds core
+  from lib the same way, so every export is a getter,
   and one getter function (esbuild's `__copyProps`) serves them all. A getter
   written in the test would not show the cost: V8 optimises a lone getter
   away, and the benchmark ran the same through one before and after the

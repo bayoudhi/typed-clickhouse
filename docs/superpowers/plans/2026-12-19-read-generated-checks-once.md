@@ -41,7 +41,7 @@
 
 - [ ] **Step 1: Load generated files with core's exports as getters**
 
-In `fixtures.ts`, `CORE_AT_RUNTIME` is lib's built CommonJS package, `require("@typed-clickhouse/lib")`, whose exports are getters as core's are. (Ruled during execution: a getter written in the fixture was optimised away and showed no cost.) `loadModels` takes the core as a second parameter, defaulting to `CORE_AT_RUNTIME`.
+In `fixtures.ts`, `CORE_AT_RUNTIME` is lib's built CommonJS `serverless` entry, `require("@typed-clickhouse/lib/serverless")`, the entry core re-exports, whose exports are getters as core's are. (Ruled during execution: a getter written in the fixture was optimised away and showed no cost.) `loadModels` takes the core as a second parameter, defaulting to `CORE_AT_RUNTIME`.
 
 Run: `pnpm --filter @typed-clickhouse/lib build && pnpm --filter @typed-clickhouse/generator test`
 Expected: all pass (the getter changes no verdict).

@@ -349,6 +349,18 @@ describe("emitGeneratedFile", function () {
     expect(t.is({ id: "x" })).to.equal(false);
   });
 
+  it("loads a generated file with core's exports only, not the lib exports core leaves out", function () {
+    // `getResourceClients` is in lib's main entry, not in the `serverless`
+    // entry core re-exports: a file that used it would fail in a project.
+    const { found } = loadModels(
+      [
+        'import { getResourceClients } from "@typed-clickhouse/core";',
+        "export const models = { found: typeof getResourceClients };",
+      ].join("\n"),
+    );
+    expect(found).to.equal("undefined");
+  });
+
   it("reads generatedChecks from core once, when the file loads", function () {
     // Core's CommonJS build defines each export as a getter: reading
     // `generatedChecks` on every check would call it on every row.
